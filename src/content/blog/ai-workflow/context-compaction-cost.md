@@ -1,5 +1,5 @@
 ---
-# import-articles-sha256: 04557008baec1285ba38328e0cd8f516b110e81431176cc3c26ace2934bc711d
+# import-articles-sha256: fc15bb1c0c4807a05805b9e212851354e1e6e628a55084185cffa408fb47cf02
 # Imported by scripts/import-articles.mjs from posts/ai-workflow/context-compaction-cost.md
 # Source date: 2026-10-10
 title: "上下文花费的大头是重读前缀：用历史会话定压缩阈值"
@@ -285,4 +285,4 @@ dest.write_text(
 4. **压缩前真相先落盘** —— 摘要核不了，只能指路；存下来的摘要也只当线索。
 5. **改了全局参数，回头对账** —— 压缩次数一多，所有「每会话一次」的去重都会被一起放大。
 
-下次再改这类全局参数，我会在改之前先列出所有按「会话」计数的东西，改完一周按日志对一次账。估 agent 类接口花费时是同一个道理，缓存读才是大头，见[估 agent 类接口的花费](/blog/billing-regression/agent-api-token-cost/)。
+下次再改这类全局参数，我会在改之前先列出所有按「会话」计数的东西，改完一周按日志对一次账。估 agent 类接口花费时是同一个道理，缓存读才是大头，见[估 agent 类接口的花费](/blog/billing-regression/agent-api-token-cost/)。压缩之后落点为什么这么高、固定内容怎么减、换贵模型贵多少，后来另写在[AI 会话的花费：先分清每次都带的和越聊越长的](/blog/ai-workflow/session-cost-fixed-vs-growing/)。

@@ -1,5 +1,5 @@
 ---
-# import-articles-sha256: 285d08a13d4ef4f6547c76cdfb27a710e6e95c9d46b990518db563be7c244bcc
+# import-articles-sha256: e90674ef6abcfdfa5198eb537494f36594fdfbb8561f4f2dfc98bb506b96df7f
 # Imported by scripts/import-articles.mjs from posts/tooling/mac-dev-machine-ops.md
 # Source date: 2026-10-22
 title: "Mac 开发机的日常排障：代理、磁盘、负载和后台进程"
@@ -126,6 +126,8 @@ brew cleanup --prune=all -s
 
 Claude Code 会话在系统临时目录下也有按会话分的沙箱目录，可能有几个 GB。动之前先看对应会话的记录文件最后写入的时间，会话还在活动就不碰。另外，自动模式下让 Claude 批量 `rm -rf` 会被拦；工具自带的清理命令这次都放行了，删目录的部分由助手写成脚本，交给我自己跑。
 
+缓存以外的东西（老工作树、研究证据）该由谁删、证据怎么原样压缩、定时修剪为什么还会跟不上，见[清理开发机磁盘：先分能再生、能恢复、是证据](/blog/tooling/mac-disk-cleanup-three-kinds/)。
+
 ## 4. 负载 17：先按应用汇总，不要凭感觉
 
 **现象**：某天晚上机器卡得厉害，我第一反应是编辑器窗口开太多了，让助手看看是不是这个原因。它先量了一下：10 核的机器，1 分钟负载 17.9；交换区用了 12.0 GB，上限 13.3 GB，快满了。
@@ -201,7 +203,7 @@ curl -s --noproxy '*' -m 3 "http://127.0.0.1:${PORT}/json/list" | head
 
 按名字筛的时候要排除 `CursorUIViewService`。它是 macOS 输入法的系统服务，名字里带 Cursor 只是巧合。
 
-那天最后还剩一个症状：鼠标拖影。系统这边已经排除了（GPU 占用 0 到 2%，WindowServer 6 到 8%），怀疑是插在 USB 3 扩展坞上的无线接收器受了干扰（推断），还没验证。
+那天最后还剩一个症状：鼠标拖影。系统这边已经排除了（GPU 占用 0 到 2%，WindowServer 6 到 8%），怀疑是插在 USB 3 扩展坞上的无线接收器受了干扰（推断），还没验证。后来又碰到一次解锁后鼠标卡，排查经过和活动监视器几栏内存的读法，见[看懂活动监视器的内存](/blog/tooling/mac-activity-monitor-memory/)。
 
 ## 5. 停后台进程的两个坑
 
@@ -312,4 +314,4 @@ go build -o /dev/null ./...
 4. **动手前先记对照** —— 不然改之前就坏着的东西，会被算到这次改动头上。
 5. **停进程按 PID，判断存活前先回收** —— `pkill -f` 会杀到自己，僵尸进程会让 `kill(pid, 0)` 说谎。
 
-这些事单拎出来都不难，难在它们伪装成别的问题。现在机器一不对劲，我先跑三条命令：`scutil --proxy` 看代理，`df -h` 看磁盘，`top -l 1 -o mem` 看谁占着资源，再决定往哪个方向查。命令行本身的坑，见 [zsh 和 bash 3.2 的七个展开坑](/blog/tooling/zsh-expansion-gotchas/)；这台机器是怎么从零搭起来的，见[从零搭一台开发机](/blog/tooling/dev-env-from-zero/)。
+这些事单拎出来都不难，难在它们伪装成别的问题。现在机器一不对劲，我先跑三条命令：`scutil --proxy` 看代理，`df -h` 看磁盘，`top -l 1 -o mem` 看谁占着资源，再决定往哪个方向查。命令行本身的坑，见 [zsh 和 bash 3.2 的七个展开坑](/blog/tooling/zsh-expansion-gotchas/)；这台机器是怎么从零搭起来的，见[从零搭一台开发机](/blog/tooling/dev-env-from-zero/)。磁盘清理的分类和授权、活动监视器的内存怎么读，各有一篇续篇：[清理开发机磁盘](/blog/tooling/mac-disk-cleanup-three-kinds/)、[看懂活动监视器的内存](/blog/tooling/mac-activity-monitor-memory/)。

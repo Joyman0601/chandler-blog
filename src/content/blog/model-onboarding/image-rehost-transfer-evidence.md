@@ -1,5 +1,5 @@
 ---
-# import-articles-sha256: 786d87ae85089ce15a4e6cb3715ffb4605eff1eceab951755d0996956d44e745
+# import-articles-sha256: 7f0d934e709b5cd2f2a51e6f92c2dd16fffeaad89edd65e5b02170e556123ff4
 # Imported by scripts/import-articles.mjs from posts/model-onboarding/image-rehost-transfer-evidence.md
 # Source date: 2026-11-03
 title: "图片取图失败：换传输路径，还要分清证据边界"
@@ -185,4 +185,4 @@ func timedGet(url string) {
 4. **未知结果保留未知** —— 没等到回答不等于没有执行。
 5. **证据逐层成立** —— 原样转存、生成效果和实际费用各有观察点。
 
-下次解释这类方案，我会先讲清「谁向谁请求什么」，再讨论性能。否则同一张图虽然画对了，读者仍可能以为多了一个接口，或多得了一段时间。结果交付后的恢复见[结果保留到确认完成](/blog/model-onboarding/result-retention-until-ack/)。
+下次解释这类方案，我会先讲清「谁向谁请求什么」，再讨论性能。否则同一张图虽然画对了，读者仍可能以为多了一个接口，或多得了一段时间。结果交付后的恢复见[结果保留到确认完成](/blog/model-onboarding/result-retention-until-ack/)。网关把客户的外链和 base64 交给上游时各走哪条路、被哪道上限拦下，见[文件怎么进到一次模型请求](/blog/model-onboarding/file-input-inline-or-bucket-reference/)。

@@ -1,5 +1,5 @@
 ---
-# import-articles-sha256: d77ac5e7d800d4251d82e30f2395927564df3e6c88c34690b7c188d5906b1bc1
+# import-articles-sha256: a2ab386cdee0110a9627e08a7402710f6ecc6af26f16c5ca11881f24119f8aba
 # Imported by scripts/import-articles.mjs from posts/billing-regression/billing-rule-pitfalls.md
 # Source date: 2026-10-09
 title: "计费规则的几个暗坑：子串匹配、查价兜底、阈值格式化和推断锁价"
@@ -185,4 +185,4 @@ export function tierLabels(t: number, b: Boundary): [string, string] {
 4. **兜底推算要问适用范围** —— 「预扣总额 ÷ 张数」只对按次计费成立，套到按秒计费上就是二次放大。
 5. **测试挑会出问题的那一态** —— 两价相等、兜底等于实时值，都是看不出问题的态。
 
-这些坑有一个共同的发现方式：接入前先读同族型号的代码，把新名字、新渠道、新组代进每一处查表的地方走一遍。下次碰到计费相关的改动，我会先列出这条链路上每一份规则拷贝，再动手。生产上怎么核计费，见[上线前回归](/blog/billing-regression/pre-launch-regression-real-billing/)；数据脚本怎么验，见[要进生产库的 SQL](/blog/billing-regression/sql-on-prod-shaped-db/)。
+这些坑有一个共同的发现方式：接入前先读同族型号的代码，把新名字、新渠道、新组代进每一处查表的地方走一遍。下次碰到计费相关的改动，我会先列出这条链路上每一份规则拷贝，再动手。生产上怎么核计费，见[上线前回归](/blog/billing-regression/pre-launch-regression-real-billing/)；数据脚本怎么验，见[要进生产库的 SQL](/blog/billing-regression/sql-on-prod-shaped-db/)；换渠道、发版混跑、断流这些过渡状态下一单最后按谁结算，见[一单最后按谁结算](/blog/billing-regression/final-charge-attribution/)。

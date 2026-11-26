@@ -1,5 +1,5 @@
 ---
-# import-articles-sha256: 0e6da50fb31b9f6d34c2488f9ae785988927af3c4af81d5b2b536de4ae46e118
+# import-articles-sha256: 9ecb2f791b1b50e51d5f0cfb42008b9f11853ebfc743849aabac710fdaa48199
 # Imported by scripts/import-articles.mjs from posts/model-onboarding/result-retention-until-ack.md
 # Source date: 2026-10-25
 title: "结果已经存好：为何回报失败仍会丢掉任务"
@@ -211,3 +211,5 @@ func TestLateHolderKeepsNewRegistration(t *testing.T) {
 结果完成后的最后一跳，连接着任务终态、文件可用性和账务处理。先把三个完成点分开，再检查失败时退回哪一步、剩余时间从哪里算、最后由谁清理，往往比单纯增加重试次数更能解释问题。
 
 这组修订让我更重视「已有结果但尚未确认」这个中间态。它既不能被普通超时轻易抹掉，也不能无限占着上下文却没人观察。
+
+结果在确认之前到底在谁手里、换一台 worker 还拿不拿得到、关停时哪几类交不出去，见[异步任务的结果存在哪](/blog/model-onboarding/async-result-location-worker-handoff/)。
