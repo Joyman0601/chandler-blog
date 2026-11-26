@@ -1,10 +1,10 @@
 ---
-# import-articles-sha256: 0a8f38fdfeff011d24b406c83640c9a1a81906f106c91cc9daac8ec128ede750
+# import-articles-sha256: 7e9f681c7c1fea70902ad4c4595f291226e55b63263cc6fee800982db741e177
 # Imported by scripts/import-articles.mjs from posts/billing-regression/final-charge-attribution.md
 # Source date: 2026-11-24
 title: "一单最后按谁结算：换渠道、新旧网关混跑、断流、一单两个名字"
 description: "几次计费问题的答案都落在三样上：最后按哪条渠道的价、按谁报的用量、账单显示哪个名字。讲换渠道、发版时新旧网关混跑、断流收尾、老名换新型号执行、后处理失败再生成这五种情形，附一张核对清单。"
-pubDate: 2026-11-26
+pubDate: 2026-11-24
 tags: ["计费","对账","API 网关","上线","异步任务"]
 series: billing-regression
 seriesLabel: "计费与上线回归"

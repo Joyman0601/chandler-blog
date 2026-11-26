@@ -1,10 +1,10 @@
 ---
-# import-articles-sha256: 8419b2678cf0f90057fa4ba8c2d96f29f82fa97a4e49843eef00061abe18c083
+# import-articles-sha256: 3f372c7cdfb53c4b3c9ae3e0296358b82d1f3d80dea1f327db5d9cbd90fbc564
 # Imported by scripts/import-articles.mjs from posts/ai-workflow/session-cost-fixed-vs-growing.md
 # Source date: 2026-11-17
 title: "AI 会话的花费：先分清每次都带的和越聊越长的"
 description: "Claude Code 每次调用都把整段上下文重送一遍。我把它拆成固定内容和越聊越长的对话两头，先减前者、窗口最后才抬；又补了三件事：会话文件大小不等于每次读多少，压缩过的会话复盘要回原文，换贵模型要分三层算倍数。"
-pubDate: 2026-11-26
+pubDate: 2026-11-23
 tags: ["Claude Code","上下文管理","Skill","AI 编程","复盘"]
 series: ai-workflow
 seriesLabel: "AI 辅助开发"

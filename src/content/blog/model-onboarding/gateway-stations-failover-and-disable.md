@@ -1,10 +1,10 @@
 ---
-# import-articles-sha256: c0933541ebe5761064f5ca939726ada64276495f11c3013472d7fa0b73561d72
+# import-articles-sha256: 90b8c55d3cadb57839662aa108c62404b6a2f95159d42120f931ae73b8043b69
 # Imported by scripts/import-articles.mjs from posts/model-onboarding/gateway-stations-failover-and-disable.md
 # Source date: 2026-11-24
 title: "把网关放大一层：每站看什么，换渠道和停渠道各管什么"
 description: "一个多上游 API 网关，请求进门后要过认 key、选渠道、定格式、按网址分派、处理、结算六站，每站只看一样东西。整理每站看什么、限制卡在哪一层、换渠道和停渠道为什么互不依赖、发版怎么换 worker，以及改动状态要一步一步说。"
-pubDate: 2026-11-26
+pubDate: 2026-11-24
 tags: ["API 网关","重试","错误处理","异步任务","上线"]
 series: model-onboarding
 seriesLabel: "模型接入"

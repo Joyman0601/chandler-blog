@@ -1,10 +1,10 @@
 ---
-# import-articles-sha256: fb76da06ae009cf53bf886e5040711b09b97f16d964b0b9d97bd005a1c558333
+# import-articles-sha256: eab9a9d5709dcb94383809152e3184d9deefe28ced1163830f0931b0a8c9e871
 # Imported by scripts/import-articles.mjs from posts/tooling/mac-activity-monitor-memory.md
 # Source date: 2026-11-21
 title: "看懂活动监视器的内存：先认进程，再看压力"
 description: "16 GB 的 Mac 上开着十几个跑 AI 会话的终端，三天里我问了五次内存和卡顿：Code Helper 占 5 GB 是谁、重启它为什么让终端全空白，活动监视器三栏怎么读，没在用的 Docker 为什么占 4 GB，以及一次没查实的解锁后卡顿。"
-pubDate: 2026-11-26
+pubDate: 2026-11-22
 tags: ["macOS","开发环境","命令行","Claude Code","复盘"]
 series: tooling
 seriesLabel: "开发环境与工具"

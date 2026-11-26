@@ -1,10 +1,10 @@
 ---
-# import-articles-sha256: 85550a02d9654273b59ba89a3c5bef283dbde70e4c787844a7bf4cbdb549edda
+# import-articles-sha256: 7581d2aab9416a09971a4d85bbac8ff00c9bfdf02dbcac5255e47323b34e90b5
 # Imported by scripts/import-articles.mjs from posts/model-onboarding/async-result-location-worker-handoff.md
 # Source date: 2026-11-19
 title: "异步任务的结果存在哪：换一台 worker 还拿不拿得到"
 description: "发版停 worker、后处理出错、边生边播、结果链接过期，追到底都是同一个问题：这一单的结果此刻在谁手里，换一台 worker 还能不能再拿到。整理一张结果位置表、关停时谁交不出去、为什么可能付两次、迟到回调怎么作废，以及几处实测。"
-pubDate: 2026-11-26
+pubDate: 2026-11-19
 tags: ["异步任务","API 网关","重试","计费","上线"]
 series: model-onboarding
 seriesLabel: "模型接入"

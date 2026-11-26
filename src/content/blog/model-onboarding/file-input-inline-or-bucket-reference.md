@@ -1,10 +1,10 @@
 ---
-# import-articles-sha256: cad6f1628de36b2efb8f06808fcccceaad884c4002b2ebf9ea8246f3e71fc9ff
+# import-articles-sha256: 849f5fc70fee1ed260407115e4fa02380d63dd6cecce817e5b599a58d79018a3
 # Imported by scripts/import-articles.mjs from posts/model-onboarding/file-input-inline-or-bucket-reference.md
 # Source date: 2026-11-19
 title: "文件怎么进到一次模型请求：两头四个词和五道上限"
 description: "客户交文件有外链和 base64 两种，网关交给上游有内联和存储引用两种，文件服务和对象存储桶又是两回事。回看一条大文件出错的 issue，梳理每一跳由谁下载、在哪一步知道大小、被哪道上限拦下，以及怎么一眼分清 base64 里装的是文件还是网址。"
-pubDate: 2026-11-26
+pubDate: 2026-11-19
 tags: ["模型接入","API 网关","错误处理","测试设计"]
 series: model-onboarding
 seriesLabel: "模型接入"

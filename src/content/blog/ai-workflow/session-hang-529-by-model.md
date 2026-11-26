@@ -1,10 +1,10 @@
 ---
-# import-articles-sha256: e6f1ca73ac4389899afc1aa80762fd42c5dfb53677de7b71bb9c13a155d3164e
+# import-articles-sha256: 1ac84cd16a1851bc9d7b267b9db0d7906abb79cc2ef231dc3ca2cb6d27f14689
 # Imported by scripts/import-articles.mjs from posts/ai-workflow/session-hang-529-by-model.md
 # Source date: 2026-11-23
 title: "会话卡住报 529：先按模型比同一时段的别的会话"
 description: "一个 Claude Code 长会话报 529 后连发几次「继续」都不回。从会话记录看，上下文远没满，同一时段只有这一个模型不回，原窗口换模型 20 秒就恢复。判断方法是按模型比同时段的会话；新窗口只做只读排查。"
-pubDate: 2026-11-26
+pubDate: 2026-11-23
 tags: ["Claude Code","错误处理","AI 编程","复盘"]
 series: ai-workflow
 seriesLabel: "AI 辅助开发"

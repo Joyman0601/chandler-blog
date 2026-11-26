@@ -1,10 +1,10 @@
 ---
-# import-articles-sha256: 2f7f7970e6a89af3278e9833085e07efe95ee379c15986cde50258fb6b9a33f6
+# import-articles-sha256: 7f84b2a35186c05e1385bd62249a27142499c74693cd9d0d72ff005194fef056
 # Imported by scripts/import-articles.mjs from posts/methods/explainer-report-for-meeting.md
 # Source date: 2026-11-23
 title: "当面核对的说明报告：先找那句承诺，正文只写现状"
 description: "一批只写说明、不改代码的报告，我读到一半就忘了它要回答什么；拿去当面对的时候，「过去 / 现在 / 以后」又没讲通，过程文字删了又被写回来。整理出锚定目的的问法、三个时间点的每项模板和改规则源头的做法。"
-pubDate: 2026-11-26
+pubDate: 2026-11-23
 tags: ["报告","工作方法","协作","AI 编程"]
 series: methods
 seriesLabel: "工作方法"

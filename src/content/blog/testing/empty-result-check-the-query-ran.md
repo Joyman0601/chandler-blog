@@ -1,10 +1,10 @@
 ---
-# import-articles-sha256: d6c13b9e282cac3c1c54af68a5cc4985080de40f208504e701e849e93f9600e7
+# import-articles-sha256: 7c9e8140b48c5c7a1351ab1bb8cbcb7eb86a5a1b62883bc46537c5bcc6f4349f
 # Imported by scripts/import-articles.mjs from posts/testing/empty-result-check-the-query-ran.md
 # Source date: 2026-11-22
 title: "「没查到」先问查成了没有：空输出、探针报错和误命中"
 description: "查日志为空、核对脚本说核过、探针记成通过，回头看都是命令根本没跑成：同名内置命令顶掉、凭证看不到私有仓、命令不存在、查询自己报错。反过来，命中也可能是尺子的问题。附一个把出错、空、有结果分开的写法。"
-pubDate: 2026-11-26
+pubDate: 2026-11-22
 tags: ["测试设计","命令行","zsh","macOS","AI 编程"]
 series: testing
 seriesLabel: "测试与验收"

@@ -1,10 +1,10 @@
 ---
-# import-articles-sha256: 8dd90108bac3e14a0e5689fbfeed8c6e047a2eba7f5fc36b59881009e11a2d07
+# import-articles-sha256: ac8ec11bc4ff86e3624e21430c6486e3d0087b869e37af0d2e914a60743c2628
 # Imported by scripts/import-articles.mjs from posts/methods/ai-delivery-what-i-must-own.md
 # Source date: 2026-11-22
 title: "和 AI 一起交付：环节、该验什么、对客参数要自己握住"
 description: "两次和 leader 过工作，我都被问住在同一类地方：问题出在链路哪一步、这个功能该验什么、对客参数能不能这样给。记下被指出「只在结果端验收」之后改的几步：动手前的五行说明、异步功能的验收清单、实测先问测的是谁、亲手跑一遍。"
-pubDate: 2026-11-26
+pubDate: 2026-11-22
 tags: ["AI 编程","工作方法","验收","测试设计","复盘"]
 series: methods
 seriesLabel: "工作方法"
