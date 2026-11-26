@@ -56,7 +56,7 @@ seriesLabel: "大模型应用岗学习"
 
 **问题**：传统推理框架按**最大序列长度提前分配一整块连续显存**。比如按 2048 token 分配，实际只用了 200 token，剩下 1800 token 的显存被占着却给不了别人——这叫内存碎片化。
 
-**PagedAttention**：把 KV Cache 切成小页按需分配，用多少要多少，消灭碎片。按 vLLM 团队的数据，已有系统因碎片和预留浪费 60%–80% 的 KV Cache 显存，PagedAttention 把浪费压到 4% 以下。吞吐量的提升要看和谁比：vLLM 论文里，和 FasterTransformer、Orca 这类当时最好的推理系统比，同等延迟下吞吐提升 2–4 倍；发布博客里和 Hugging Face Transformers 原生推理比，是 14–24 倍（单条输出）。「10 倍以上」只在后一种对照下成立。
+**PagedAttention**：把 KV Cache 切成小页按需分配，用多少要多少，消灭碎片。按 vLLM 团队的数据，已有系统因碎片和预留浪费 60%–80% 的 KV Cache 显存，PagedAttention 把浪费压到 4% 以下。吞吐量的提升要看和谁比：vLLM 论文里，和 FasterTransformer、Orca 这类当时最好的推理系统比，同等延迟下吞吐提升 2–4 倍；发布博客里和 Hugging Face Transformers 原生推理比，是 14–24 倍（单条输出）。常见的「吞吐提升 10 倍以上」的说法，只在后一种对照下成立。
 
 > 一句话：PagedAttention = 给 KV Cache 做操作系统式的分页管理，消灭显存碎片。
 
@@ -66,7 +66,7 @@ seriesLabel: "大模型应用岗学习"
 ollama run qwen2.5:7b
 ```
 
-自动下载 + 启动，并暴露一个 OpenAI 兼容 API（`http://localhost:11434/v1`）。注意 Ollama 拉下来的是模型库里已经量化好的权重，比如 `qwen2.5:7b` 默认就是 `q4_K_M` 版本，Ollama 本身不做量化；想要别的精度，就拉带精度后缀的标签（如 `qwen2.5:7b-instruct-q8_0`）。把应用的 base URL、model、api key 三个配置一改就能接进来。
+自动下载 + 启动，并暴露一个 OpenAI 兼容 API（`http://localhost:11434/v1`）。注意 Ollama 拉下来的是模型库里已经量化好的权重，比如 `qwen2.5:7b` 默认就是 `q4_K_M` 版本，拉取和运行这两步不做量化；想要别的精度，就拉带精度后缀的标签（如 `qwen2.5:7b-instruct-q8_0`）。把应用的 base URL、model、api key 三个配置一改就能接进来。
 
 - **vs vLLM**：Ollama 面向个人 / 开发者，简单、单用户；vLLM 面向生产，高并发高吞吐，但部署复杂。
 - **vs 调云端 API**：本地部署数据不出机（合规、隐私）、无网络延迟、无调用费用；代价是受限于本机显存，只能跑小模型。
