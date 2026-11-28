@@ -21,7 +21,7 @@ const series = [...new Set(sortedPosts.map((post) => post.data.series).filter(Bo
     <div class="hero-intro">
       <h1 id="home-title">折腾技术<br /><span>认真记录</span></h1>
       <p class="hero-copy">
-        记录 Java 后端与大模型应用的实践，把能跑起来的代码和真正想明白的过程留下来。
+        记录大模型 API 接入、验收和 AI 辅助开发的实践，也留着 Java 后端一路走来的笔记。把跑出来的结论和真正想明白的过程留下来。
       </p>
       <div class="link-row">
         <a class="button primary" href="/blog/">翻开笔记 <span aria-hidden="true">→</span></a>
@@ -88,7 +88,9 @@ const series = [...new Set(sortedPosts.map((post) => post.data.series).filter(Bo
               <p class="summary">{project.summary}</p>
               {project.href && (
                 <div class="link-row compact">
-                  <a class="button" href={project.href} target="_blank" rel="noreferrer">查看源码 ↗</a>
+                  {project.href.startsWith("/")
+                    ? <a class="button" href={project.href}>读这组文章 →</a>
+                    : <a class="button" href={project.href} target="_blank" rel="noreferrer">查看源码 ↗</a>}
                 </div>
               )}
             </article>

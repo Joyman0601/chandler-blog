@@ -3,7 +3,7 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 import { site } from "../../data/site";
 ---
 
-<BaseLayout title="关于" description="关于 Chandler，记录 Java、Spring 和 AI 大模型应用开发的长期学习与项目实践。">
+<BaseLayout title="关于" description="关于 Chandler：从 Java 后端走到大模型 API，记录接入、计费与验收，和 AI 一起写代码的实践。">
   <div class="index-page about-page">
     <section class="content-card">
       <div class="about-head">
@@ -15,7 +15,10 @@ import { site } from "../../data/site";
       </div>
 
       <p class="summary">
-        我是 Chandler——名字来自《老友记》里那个爱讲冷笑话的 Chandler Bing。平时主要写 Java 后端，也在往大模型应用方向折腾，喜欢把学到的东西记下来。
+        我是 Chandler——名字来自《老友记》里那个爱讲冷笑话的 Chandler Bing。我从 Java 后端起步：先用一套电商 demo 把微服务从头走了一遍，在团队里接手过一个微服务业务模块，又用 Spring Boot 写了一个 RAG + Agent 项目。
+      </p>
+      <p class="summary">
+        现在主要做大模型 API 这边的事：接入新模型、核计费和对账、上线前后跑回归，也写一些前端页面，代码以 Go 和 TypeScript 为主。日常开发和 Claude Code、Codex 一起做，怎么让 AI 交付的东西可信，也成了我常写的话题。
       </p>
       <p class="summary">
         这个博客对我来说更像一个长期维护的笔记本：把踩过的坑、做过的项目、想明白的概念，整理成自己以后还能翻回来看的材料。比起写得多，我更在意写得真——尽量留下能跑起来的代码和真实的过程。
@@ -24,9 +27,11 @@ import { site } from "../../data/site";
       <div class="section">
         <h2>这里写些什么</h2>
         <ul class="detail-list">
-          <li>Java、Spring Boot、微服务相关的实践和踩坑记录。</li>
-          <li>AI 大模型应用开发：RAG、Agent、工具调用这类话题。</li>
-          <li>个人项目的搭建、复盘和一些零散的学习笔记。</li>
+          <li>大模型 API 的接入、计费和上线回归：上游实测、错误重试、异步任务、对账。</li>
+          <li>测试和验收：怎么证明一个「完成」是真的完成。</li>
+          <li>和 AI 一起写代码：Claude Code、Codex 的工作流、复核和上下文成本。</li>
+          <li>更早的 Java、Spring Boot、微服务笔记和 RAG 项目复盘。</li>
+          <li>工作周记和方法复盘。</li>
         </ul>
       </div>
 

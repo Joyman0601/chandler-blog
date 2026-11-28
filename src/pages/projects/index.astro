@@ -3,13 +3,13 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 import { site } from "../../data/site";
 ---
 
-<BaseLayout title="项目" description="Chandler 的项目实践，记录个人技术博客、AI 知识库应用和后端工程化探索。">
+<BaseLayout title="项目" description="Chandler 的项目实践：大模型 API 的接入、计费与验收，和 AI 一起写代码的工作流，RAG 知识库应用和微服务学习项目。">
   <div class="index-page">
     <section>
-      <header class="page-heading"><h1 class="page-title">项目实践</h1><p class="page-description">把概念做成可以运行的代码，留下过程与源码。</p></header>
+      <header class="page-heading"><h1 class="page-title">项目实践</h1><p class="page-description">把概念做成可以运行的代码。能公开的留下源码，工作里不能公开的，把过程整理成文章。</p></header>
       <div class="grid">
         {
-          site.projects.filter((project) => project.featured).map((project) => (
+          site.projects.filter((project) => !("site" in project)).map((project) => (
             <article class="project-card">
               <h2>{project.title}</h2>
               <div class="meta">{project.meta}</div>
@@ -21,15 +21,16 @@ import { site } from "../../data/site";
               )}
               {project.href && (
                 <div class="link-row compact">
-                  <a class="button" href={project.href} target="_blank" rel="noreferrer">查看源码 ↗</a>
+                  {project.href.startsWith("/")
+                    ? <a class="button" href={project.href}>读这组文章 →</a>
+                    : <a class="button" href={project.href} target="_blank" rel="noreferrer">查看源码 ↗</a>}
                 </div>
               )}
             </article>
           ))
         }
       </div>
-      <section class="project-plans site-project"><h2>这个网站</h2>{site.projects.filter((project) => !project.featured && !("planned" in project)).map((project) => <><p class="summary">{project.summary}</p><a class="text-link" href={project.href} target="_blank" rel="noreferrer">博客源码 ↗</a></>)}</section>
-      <section class="project-plans"><h2>持续整理的笔记</h2>{site.projects.filter((project) => "planned" in project).map((project) => <p class="summary">{project.summary}</p>)}</section>
+      <section class="project-plans site-project"><h2>这个网站</h2>{site.projects.filter((project) => "site" in project).map((project) => <><p class="summary">{project.summary}</p><a class="text-link" href={project.href} target="_blank" rel="noreferrer">博客源码 ↗</a></>)}</section>
     </section>
   </div>
 </BaseLayout>

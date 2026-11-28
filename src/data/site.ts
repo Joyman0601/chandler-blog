@@ -3,13 +3,11 @@ export const site = {
   title: "Chandler的博客",
   name: "Chandler",
   avatar: "/avatar.jpg",
-  tagline: "做 Java 后端，顺手学点大模型 · 边学边记",
+  tagline: "从 Java 后端走到大模型 API · 边做边记",
   description: "记录技术、项目和长期学习",
-  bio: "一个折腾点技术的学生，在这里把学到的东西慢慢记下来。",
   seoDescription:
-    "Chandler 的个人技术博客，记录 Java、Spring、AI 大模型应用开发、项目实践和长期学习。",
-  keywords: ["Chandler", "技术博客", "Java", "Spring", "Spring Boot", "AI大模型应用", "RAG", "微服务"],
-  focus: ["Java 后端", "Spring / 微服务", "AI 大模型应用"],
+    "Chandler 的个人技术博客，记录大模型 API 的接入、计费与验收，和 AI 一起写代码的工作方法，以及 Java、Spring 后端和 RAG 项目实践。",
+  keywords: ["Chandler", "技术博客", "大模型 API", "模型接入", "计费", "测试与验收", "AI 辅助开发", "Claude Code", "RAG", "Java", "Spring Boot", "微服务"],
   nav: [
     { href: "/", label: "首页" },
     { href: "/blog/", label: "文章" },
@@ -21,8 +19,37 @@ export const site = {
     { label: "GitHub", href: "https://github.com/Joyman0601" },
     { label: "B站", href: "https://b23.tv/AXk25Qc" },
   ],
-  // 项目卡片数据（首页「精选项目」取 featured，/projects 全部展示）
+  // 项目卡片数据：首页「在做，也在记录」取 featured；/projects 网格列出除 site 外的全部，site 单列「这个网站」。
+  // href 以 / 开头的是站内文章系列（代码不公开，入口是文章），按钮显示「读这组文章 →」；其余是源码仓库。
   projects: [
+    {
+      title: "大模型 API 接入、计费与验收",
+      meta: "API 网关 / Go / Python / Redis / MySQL",
+      summary:
+        "工作里做的事：把新的大模型接进 API 网关，核计费和对账，上线前后跑回归。代码不公开，踩过的坑和验收方法整理成了文章。",
+      details: [
+        "模型接入：上游接口实测、网关改写请求、错误分类与重试、换渠道和停渠道。",
+        "异步任务：从建任务到结算的本地全栈测试，结果存在哪、换一台 worker 还拿不拿得到。",
+        "计费与上线回归：计费规则的暗坑、长请求的结算，用真实账号逐单对账。",
+        "测试与验收：守卫测试先证明会红，按次付费接口的测试设计，每条结论自己跑出来。",
+      ],
+      href: "/blog/#series-model-onboarding",
+      featured: true,
+    },
+    {
+      title: "和 AI 一起写代码的工作流",
+      meta: "Claude Code / Codex / Skill / Hooks / 多代理",
+      summary:
+        "日常开发和 Claude Code、Codex 一起做。为了让 AI 交付的东西可信，我给它搭了规则、检查和复核，这组文章记录这些做法怎么来的、哪里管用、哪里还会漏。",
+      details: [
+        "规则和检查：用 hooks 拦命令、长规范的读取守卫、交付闸按风险分级。",
+        "复核：子代理的审查发现只当线索，交付前用新上下文复核。",
+        "并行和成本：多窗口并行开发，上下文花费和压缩阈值。",
+        "沉淀：会自己调出的经验库，知识分执行规则、个人理解、公开文章三处落地。",
+      ],
+      href: "/blog/#series-ai-workflow",
+      featured: false,
+    },
     {
       title: "企业知识库 RAG + Agent 助手",
       meta: "Java 17 / Spring Boot 3.3 / LLM / RAG / Tool Calling",
@@ -49,7 +76,7 @@ export const site = {
         "工程沉淀：大量篇幅记录版本配套、Docker 镜像挂载、容器网络等真实环境踩坑与排查心法。",
       ],
       href: "https://github.com/Joyman0601/ms-learn",
-      featured: true,
+      featured: false,
     },
     {
       title: "个人技术博客",
@@ -62,19 +89,7 @@ export const site = {
       ],
       href: "https://github.com/Joyman0601/chandler-blog",
       featured: false,
-    },
-    {
-      title: "后端工程实践笔记",
-      meta: "Java / Spring / MyBatis / 部署",
-      summary:
-        "计划持续整理后端开发中的常见问题，包括接口设计、数据访问、异常处理、日志、测试和部署排查。",
-      details: [
-        "把零散问题沉淀为可复用的排查清单和实现记录。",
-        "后续会从真实开发过程里逐步补充文章和示例。",
-      ],
-      href: "",
-      featured: false,
-      planned: true,
+      site: true,
     },
   ],
   // giscus 评论（基于 GitHub Discussions）。

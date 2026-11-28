@@ -1,6 +1,6 @@
 # Chandler的博客
 
-个人技术博客项目，用于记录 Java、Spring、AI 大模型应用开发、项目复盘和长期学习。
+个人技术博客项目，用于记录大模型 API 的接入、计费与验收，和 AI 一起写代码的工作方法，以及 Java、Spring 后端和 RAG 项目复盘。
 
 线上地址：
 
@@ -23,7 +23,7 @@ https://github.com/Joyman0601/chandler-blog
 - 项目页：展示个人项目和工程实践。
 - 关于页：介绍学习方向、写作内容和账号链接。
 
-博客名称为「Chandler的博客」，展示名为 Chandler，主要关注 Java / Spring / AI 大模型应用开发。
+博客名称为「Chandler的博客」，展示名为 Chandler，定位是「从 Java 后端走到大模型 API」：现在主要写大模型 API 接入、计费与验收和 AI 辅助开发，早期的 Java / Spring / 微服务笔记保留。
 
 ## 技术栈
 
@@ -165,6 +165,6 @@ https://www.chandlerblog.com    301 跳转到根域名
 
 ## 后续计划
 
-- 持续补充 Java / Spring / AI 大模型应用文章。
+- 持续补充大模型 API 接入、验收和 AI 辅助开发的文章。
 - 为 RAG 项目补充更多项目复盘和实现细节。
 - 根据需要增加 RSS、访问统计、评论或深色模式。
