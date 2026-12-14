@@ -1,5 +1,5 @@
 ---
-# import-articles-sha256: 658bcc5f785590ddb2cc7c7063cde8268cbecf6d595f82f3fe75b1417f83fc14
+# import-articles-sha256: c8aa818f9053d4220f6469d84b858e93eb0a45afe6fda1272d11846171dbb0ea
 # Imported by scripts/import-articles.mjs from posts/model-onboarding/async-task-local-full-stack.md
 # Source date: 2026-10-09
 title: "异步任务链路：从建任务到结算，在本地起全栈怎么测"
@@ -197,7 +197,7 @@ if __name__ == "__main__":
 
 几个要点：
 
-- **两种请求体都要读**。只按 `Content-Length` 读的话，分块发来的回调读到的是空 body：既判断不了要不要拦，转发时还带着原来的 `Transfer-Encoding` 头却没有内容。转发前把这个头去掉，由 `http.client` 按实际长度重新填。分块格式的细节见[网关改写请求的漏洞](/blog/model-onboarding/gateway-outbound-body-pitfalls/)第 7 节。
+- **两种请求体都要读**。只按 `Content-Length` 读的话，分块发来的回调读到的是空 body：既判断不了要不要拦，转发时还带着原来的 `Transfer-Encoding` 头却没有内容。转发前把这个头去掉，由 `http.client` 按实际长度重新填。分块格式的细节见[网关改写请求的漏洞](/blog/model-onboarding/gateway-outbound-body-pitfalls/)第 8 节。
 - **只拦一类、只拦一单**，其余回调和查询都放行，链路其余部分保持真实。worker 对回调失败一般会带退避重试几次（实测 4 次、约 15 秒），以日志里「回调失败」那一行为信号关掉拦截，不按固定秒数，否则续轮回来时也会被拦。
 - **重投有两个入口，先到的那个赢**：worker 自己的待确认消息回收（Redis Streams 的 `XAUTOCLAIM`，实测是 5 分钟一次的定时器，启动时不扫），和网关的失联续派（任务约 2 分钟没有新事件就重新排进流，worker 收到的是一条新消息）。端到端多半走到的是网关续派。两个入口最后进同一段「已有上游任务号就跳过创建、转去轮询」的代码，报告里要写明实际走到的是哪个，没走到的那个靠单测覆盖。
 - **断言四件事**：上游只被创建一次（日志里有「跳过创建」那一行，创建日志只有一条）；任务终态和失败文案；预扣全额退回；这次失败没被记成渠道错误。只看终态会漏掉重复扣上游的钱和误熔断渠道这两类事故。

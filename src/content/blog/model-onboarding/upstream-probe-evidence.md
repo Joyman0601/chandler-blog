@@ -1,5 +1,5 @@
 ---
-# import-articles-sha256: a0c898bb89f2423e0bd7f6d2366ec4fe9558442168742ad56b902e79539c8d19
+# import-articles-sha256: 72d7342e81ac7fc3c5b7703c9ce04684dab75a833c68e08cc66f59251209742c
 # Imported by scripts/import-articles.mjs from posts/model-onboarding/upstream-probe-evidence.md
 # Source date: 2026-09-29
 title: "上游接口实测：判通判拒都要指到证明它的字段"
@@ -177,7 +177,7 @@ curl -s -H 'Transfer-Encoding: chunked' --data '{"model":"m1","temperature":0.2}
 tail -1 captured.jsonl   # body 应是 {"model": "m1", "temperature": 0.2}，不是 {}
 ```
 
-本地渠道地址指到这个端口，经网关发一单，`captured.jsonl` 里就是 SDK 真正发出去的东西。分块编码的来龙去脉见[网关改写请求的几个漏洞](/blog/model-onboarding/gateway-outbound-body-pitfalls/)第 7 节。
+本地渠道地址指到这个端口，经网关发一单，`captured.jsonl` 里就是 SDK 真正发出去的东西。分块编码的来龙去脉见[网关改写请求的几个漏洞](/blog/model-onboarding/gateway-outbound-body-pitfalls/)第 8 节。
 
 同一类问题还有凭证格式：上游换了凭证格式，旧客户端只认旧格式。某视频上游的控制台现在发的是新格式的 key，直连上游鉴权正常。配进网关渠道，任务几秒就失败，上游没收到任何请求：网关里那个老客户端按旧格式解析渠道 key，在发请求之前就报格式错误了。mock 上游和用旧格式假 key 做的测试都发现不了。验收要用运营现在实际能从控制台申请到的那种 key，直连和经网关各打一次，两边的结论分开写。
 
