@@ -1,13 +1,13 @@
 ---
-title: "深入 JeecgBoot 3.9.2 源码：多租户 & 低代码平台原理解析"
-description: "基于 JeecgBoot 3.9.2 源码，解析多租户行级隔离的完整实现链路，以及低代码 Online 平台元数据驱动、解释执行的底层原理。"
+title: "JeecgBoot 的租户条件在哪里加？从 MyBatis 读到 Online 表单"
+description: "对照 3.9.2 的租户上下文、表配置和 SQL 拦截器，再看 Online 元数据。哪些路径能从公开源码确认，哪些还需要运行记录。"
 pubDate: 2026-03-28
 tags: ["JeecgBoot", "多租户", "低代码", "MyBatis-Plus"]
 series: "jeecgboot"
 seriesLabel: "JeecgBoot 项目"
 ---
 
-> 本文基于对 JeecgBoot 3.9.2 源码的实际阅读整理，聚焦两个核心主题：多租户的实现机制，以及低代码平台的底层原理。适合已有 Spring Boot / MyBatis-Plus 基础、想理解平台设计思路的读者。
+> 一张表有 tenant_id，能说明它可以记录归属。要知道某次查询有没有按租户过滤，还得找到这张表的配置和实际执行查询的位置。
 
 ---
 
@@ -129,7 +129,7 @@ if (!Arrays.asList(relTenantIds.split(",")).contains(contextTenantId)) {
 }
 ```
 
-这一层保证了：即使攻击者修改请求头里的 `X-Tenant-Id`，也无法访问自己没有权限的租户数据。
+这里校验的是用户和当前租户的关系。到了数据访问层，还要单独检查查询有没有带上对应的租户条件。
 
 ---
 
@@ -233,7 +233,7 @@ MyBatis XML（固定 SQL）
 
 ---
 
-### 2.2 解法：放弃 Entity，换成 Map + 动态 SQL
+### 2.2 用一个例子理解运行时才确定的表结构
 
 普通写法中，Mapper 操作的是固定的实体类：
 
@@ -244,18 +244,14 @@ List<Order> list = orderMapper.selectList(queryWrapper);
 Online 的运行时引擎在闭源的 `jeecg-online` jar 里，公开源码看不到它怎么执行 SQL。下面是我按这个思路写的示意，演示「不用实体类、用 Map 接收」，**不是 jar 里的代码**：
 
 ```java
-// 示意代码，不是 jeecg-online 的实现
-// tableName 来自请求参数，运行时才知道
-String tableName = params.getString("tableName");
-// 表名不能用 ? 占位，真实实现要先拿元数据校验表名
-String sql = "SELECT * FROM " + tableName;
-// 不用实体类，每行用 Map 接收
+// 用固定示例表展示返回类型，表名不来自请求
+String sql = "SELECT * FROM example_order";
 List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql);
 ```
 
 示意里用 JdbcTemplate 只是因为它写起来最短。真实引擎走 MyBatis 还是直接走 JDBC，会影响租户拦截器管不管得到它，见第三节。
 
-**本质就一句话：用 `Map<String,Object>` 代替 Entity，用运行时拼 SQL 代替 MyBatis XML。**
+这个例子只解释为什么返回值可以用 Map 表达。引擎怎样选表、怎样构造查询、在哪里加租户条件，不能从这几行示意代码倒推。
 
 ---
 
@@ -394,15 +390,15 @@ public Result<?> enhanceJavaHttp(@RequestBody JSONObject params) {
 
 ---
 
-## 三、两个模块的交汇点
+## 三、Online 表单也一定走同一个拦截器吗
 
-多租户和低代码并不是独立的两个模块，它们在几个关键位置深度集成：
+我把公开代码里的证据按能回答的问题分开。
 
 - **数据隔离**：Online 同步建表时自动加 `tenant_id` 字段。运行时 CRUD 会不会被 `TenantLineInnerInterceptor` 过滤，取决于 Online 的 SQL 是不是经过 MyBatis：这个拦截器只改写 MyBatis 执行的 SQL，管不到直接用 JdbcTemplate 执行的。公开源码里有两条线索偏向「至少部分经过 MyBatis」：`MybatisPlusSaasConfig` 里有一行注释掉的「online 租户隔离测试」示例，教你把 Online 表加进 `TENANT_TABLE`；同一个类里修分页的注释提到，升级 MyBatis-Plus 后 SQL Server 下的分页写法导致「online 报表报错」，说明 Online 报表的查询经过 MyBatis-Plus 分页拦截器。但引擎闭源，我没法确认每条 CRUD 都走 MyBatis。另外 Online 表默认不在 `TENANT_TABLE` 里，不手动加就不会被过滤。
 - **认证链路**：Online 接口同样经过 `JwtFilter` + `ShiroRealm`，共用同一套认证和租户校验逻辑。
 - **公共字段**：`MybatisInterceptor` 是 MyBatis 的 Executor 插件，INSERT 时用反射给参数对象里名为 `createBy`、`createTime`、`sysOrgCode` 的字段赋值，开了租户开关时还会填 `tenantId`。它管不到 JdbcTemplate，参数是 `Map` 时也找不到这些字段。Online 动态 CRUD 的公共字段由谁来填，在闭源 jar 里，公开源码看不出来。
 
-> 更正：初稿这一节写的是「运行时 CRUD 由 `TenantLineInnerInterceptor` 自动过滤」「`MybatisInterceptor` 对 Online 动态 CRUD 同样生效」，同时 2.2 节又说 Online 用 JdbcTemplate 执行，两处不能同时成立。按公开源码核对后改成上面不下死结论的说法。
+> 初稿把示意用的 JdbcTemplate 当成真实实现，又把 MyBatis 的拦截范围写成了所有 Online 操作。这两步推断我都收回。要继续确认，需要对照具体操作的运行记录和最终 SQL。
 
 ---
 
@@ -413,7 +409,7 @@ public Result<?> enhanceJavaHttp(@RequestBody JSONObject params) {
 | **核心思想** | 行级隔离，SQL 自动注入 `tenant_id` | 元数据驱动，运行时解释执行 |
 | **关键组件** | `TenantLineInnerInterceptor` + `TenantContext` | `jeecg-online.jar` + `onl_cgform_*` 元数据表 |
 | **透明度** | 业务代码无感，框架层自动处理 | 核心引擎闭源，通过增强钩子介入 |
-| **代价** | 所有业务表必须有 `tenant_id` | 性能略低于编译期确定的代码 |
+| **需要核对** | 纳入隔离的表及其租户字段 | 元数据变更如何同步到实际表结构 |
 | **默认状态** | 关闭（需手动开启） | 开启（配置即可使用） |
 
-两者共同体现了 JeecgBoot 的设计哲学：**把「变化的部分」从代码里抽出来，放进数据库配置**——多租户把「属于谁」放进数据行，低代码把「表结构定义」放进元数据表，本质是同一个思路在不同层次的应用。
+如果再读一遍，我会选同一张表的两个入口，一次从普通业务模块查，一次从 Online 表单查。对照两条最终 SQL，比从类名猜拦截范围更能回答开头的问题。至于用户身份从哪里来，可以回看[网关和服务间的认证链路](/blog/jeecgboot/microservice-analysis/)。

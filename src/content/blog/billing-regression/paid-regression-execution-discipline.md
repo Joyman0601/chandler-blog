@@ -1,75 +1,60 @@
 ---
-# import-articles-sha256: d1bc6c26a9ea0b50aad1129552bef2ad91c74ba39d2fb65041e799523fe76d85
+# import-articles-sha256: 22c0355ac9f42361c4a2843a120324730114f69472ddb6728cd953083555eb12
 # Imported by scripts/import-articles.mjs from posts/billing-regression/paid-regression-execution-discipline.md
 # Source date: 2026-11-04
-title: "付费回归的执行纪律：发送为零、账号独占、两套口径"
-description: "几次上线后付费回归里，出问题的多是执行而不是产品：前置检查失败了付费单照发、余额差混进别的窗口、预扣和结算被当成一个数核。这篇整理成三条纪律和一个发送前检查的最小脚本。"
+title: "前置检查失败，为什么付费请求还是发了"
+description: "上线回归时，探测进程返回 1，后面的付费请求照样发了出去。用一段发送前检查脚本演示怎样拦住下一单，再看共用账号串账、多图少交付和错误用例误判。"
 pubDate: 2026-11-05
 tags: ["回归测试","付费测试","对账","计费","复盘"]
 series: billing-regression
 seriesLabel: "计费与上线回归"
 ---
 
-> 一句话总结：付费回归里最贵的错误往往出在执行上。前置检查失败时，下游的付费发送次数必须真的是零，靠代码分支保证，不靠「顺序写对了」；要拿余额差当实扣，先取得账号独占交接，自己按明细核费时也别闯进别人的独占区间；预扣和结算是两套口径，「完成了、扣得不比预扣多」证明不了扣对了。
+> 一句话总结：把付费发送换成计数器，验证前置失败时一次也发不出去。要用余额差核对单笔费用，还得独占整个结算区间。
 
-## 0. 起因：三天里的几次回归，坑都在自己这边
+## 0. 一次批量执行里，失败和发送都发生了
 
-那几天连着做了几次上线后的付费回归：一个文本模型的请求整流（网关把用户的写法改成上游接受的等价写法）修复，一个视频模型新出的轻量变体，一个图像模型新加的「一次请求产出多张图」能力的预装，还有一个管理后台日志筛选的修复。回归的做法沿用[上线前回归](/blog/billing-regression/pre-launch-regression-real-billing/)那一套：普通账号、真实扣费，每一单让历史记录、任务日志、余额差和独立公式对上。
+文本模型刚修过请求整流，网关会把用户的写法改成上游接受的等价写法。助手回归时先做了一次不该扣钱的探测。等我看到探测失败的结果，付费请求也已经发出去了。
 
-回头复盘时，产品缺陷只占一小部分。更多的问题出在执行：AI 编程助手的前置检查失败了，付费请求照样发了出去；两个窗口共用一个账号，各自的余额差互相污染；预扣按上限冻结、结算按实际产出收，被当成一个数核。还有几处是用例本身没验：构造的「非法」输入其实返回 200，错误文案被网关改写后正则误报失败。
-
-这些不是新知识，回归手册里大多写过。它们还是发生了，说明「写在清单里」和「执行时真的做到」之间有距离。下面按三条纪律整理，每条讲现象、为什么会这样、现在怎么做，最后给一段可以直接拿走的发送前检查脚本和一张清单。
+那几天还测了视频模型的轻量变体、图像模型多图能力的预装，以及后台日志筛选。办法沿用[上线前回归](/blog/billing-regression/pre-launch-regression-real-billing/)里的普通账号和真实扣费。可要把一笔余额差归到一条请求上，得知道这段时间还有谁在发。即使账号只有我在用，拿提交时冻结的金额当作应扣，也会放过多扣的订单。
 
 ## 1. 前置检查要让发送真的为零
 
-**现象**：文本模型那次回归，我和另一个回归窗口共用同一把密钥。助手的计划是：等对方停手，做一次零探测（发一条必然被拒、不该扣费的请求，确认余额不动），核预算，再发付费单。三步写在同一个批量执行里。结果零探测那一步退出码是 1，付费进程照样启动了。等助手拿到整批输出、看到失败时，付费请求已经发出去。
+那次有两个窗口共用一把密钥。助手把三步排进同一批脚本，先等对方停手，做零探测，核完预算再发付费单。零探测指发一条预期会被拒的请求，检查余额是否保持不变。这一步的进程返回了 1，批量脚本只把退出码打印出来，接着就启动了付费进程。
 
-**根因**：批量脚本里 `await` 等到的是结果对象，不是成功。非零退出码会不会变成异常，取决于执行器：Python 的 `subprocess.run` 默认不抛，要传 `check=True` 或自己看 `returncode`；zx、用 promisify 包过的 Node `exec` 则会 reject。这次用的执行方式属于前一种，退出码 1 只被打印了出来。整批只保证了「先后顺序」，没有保证「前一步失败就停」。不管用哪种执行器，前一步的结果都要显式检查。助手读过账号独占的规则，也确实把等待写在了发送前面，可是顺序写对不等于条件写对。
+问题藏在 `await` 后面。执行器把非零退出码放进结果对象，等到进程结束，脚本就能往下走。Python 的 `subprocess.run` 默认也这样，需要传 `check=True` 或自己检查 `returncode`。zx 和用 promisify 包过的 Node `exec` 则会 reject，还要看外层有没有把异常吞掉。
 
-这件事不能写成「助手看到失败后又决定继续发」。准确的说法是：同一批脚本没有按前置结果分支，主会话收到输出时请求已经发生。把原因写准，修法才找得对：要改的是脚本，不是「下次看仔细点」。
-
-**修复**：前置检查做成闸门，放在下一步启动之前，并且在读取密钥之前就拒绝。任何一项缺失、失败或未知，都让后面的付费发送次数为零。判定要「默认关」：拿不到结果和拿到失败结果一样处理。
+整批输出返回之前，助手没有机会改主意。所以要在脚本读取密钥之前就检查回执，缺一项、失败或状态未知都直接退出。
 
 ```python
 # paid_gate.py：付费发送前的最小闸门（示意，按自己的任务改字段）
-import json
-import sys
-import time
-
+import math
 
 class GateClosed(Exception):
     pass
-
 
 def check_gate(preflight: dict, handoff: dict, now: float) -> None:
     # 1. 前置步骤必须真的结束且成功；缺字段按失败处理
     if preflight.get("finished") is not True:
         raise GateClosed("preflight unfinished or missing")
-    if preflight.get("exit_code") != 0:
+    if type(preflight.get("exit_code")) is not int or preflight["exit_code"] != 0:
         raise GateClosed(f"preflight exit_code={preflight.get('exit_code')}")
     # 2. 零探测的用量差必须是 0（不是「接近 0」）
-    if preflight.get("probe_usage_delta") != 0:
+    if type(preflight.get("probe_usage_delta")) not in (int, float) or preflight["probe_usage_delta"] != 0:
         raise GateClosed("zero-probe delta is not exactly 0")
     # 3. 账号独占要有明确确认，写明来源和有效期
     if handoff.get("exclusive_confirmed") is not True:
         raise GateClosed("no exclusive-use confirmation")
-    if not handoff.get("source"):
+    source = handoff.get("source")
+    if not isinstance(source, str) or not source.strip():
         raise GateClosed("confirmation has no source")
-    if now > handoff.get("expires_at", 0):
+    expires = handoff.get("expires_at")
+    if type(expires) not in (int, float) or not math.isfinite(expires) or now >= expires:
         raise GateClosed("confirmation expired")
 
-
-def main() -> int:
-    preflight = json.load(open(sys.argv[1]))
-    handoff = json.load(open(sys.argv[2]))
-    try:
-        check_gate(preflight, handoff, time.time())
-    except GateClosed as e:
-        print(f"[gate] closed: {e}", file=sys.stderr)
-        return 2  # ← 在读密钥、建客户端之前就退出
-    cred = load_key()  # 闸门通过后才碰密钥
-    send_paid_cases(cred)
-    return 0
+def run_batch(preflight, handoff, now, load_key, send_paid_cases):
+    check_gate(preflight, handoff, now)  # 失败就抛出异常，调用方终止本批
+    return send_paid_cases(load_key())
 ```
 
 闸门本身也要测，而且测的是「下游发送次数」，不是「打印了 FAIL」。最小的做法是把发送函数换成计数器，喂一组坏输入：
@@ -82,11 +67,22 @@ BAD_CASES = [
     {"finished": False, "exit_code": 0, "probe_usage_delta": 0},
     {"finished": True, "exit_code": 0, "probe_usage_delta": 3},  # 零探测不为零
 ]
-# 另加：确认缺失、来源为空、确认已过期；再加一条全部合格的放行对照，
-# 证明测试不是因为闸门永远关着才通过。
+good = {"finished": True, "exit_code": 0, "probe_usage_delta": 0}
+ok = {"exclusive_confirmed": True, "source": "test", "expires_at": 60}
+calls = []
+for record in BAD_CASES:
+    try:
+        run_batch(record, ok, 1, lambda: "dummy", calls.append)
+    except GateClosed:
+        continue
+    raise AssertionError("拒绝用例意外放行")
+assert calls == []
+run_batch(good, ok, 1, lambda: "dummy", calls.append)
+assert calls == ["dummy"]
+# 另测交接未确认、来源为空、确认已过期。
 ```
 
-放行对照这一条不能省。全是拒绝用例的测试，闸门写成 `raise` 永远关着也能全绿。
+还要喂一份全部合格的回执，计数器应当只加一。删掉发送语句也能通过前面的拒绝测试，这一例专门抓它。
 
 还要说清这道闸的边界。它只保护这个任务自己的入口。同一账号上别的工具、别的窗口如果不经过它，照样能发。所以它解决「我自己别在前提不成立时发」，解决不了「账号上只有我在发」，后者是第 2 节的事。
 
@@ -128,7 +124,7 @@ BAD_CASES = [
 
 那个图像模型的多图能力，请求里的 `n` 是「最多产出几张」的上限，并不保证真产出那么多。提交时既不知道实际张数，也不知道每张的尺寸，所以预扣按「1 张输入 + n 张高档」冻结；完成后按每张图的实际像素判高档还是低档，分别计费，多冻结的部分退回。
 
-这里有三个容易混的地方：
+假设一单里有一张高档、一张低档。拿第一张的单价乘二，金额可能仍低于预扣。怎么发现多扣的那部分？
 
 - **单位不同的字段不能互相替代**。请求的 `n`、实际输出张数、每张的像素数、上游回执里的 token 数，各说各的事。回执只有图片地址是不够的，还得保留结算需要的逐张像素信息。
 - **第一张高档不代表每张都高档**。同一次请求产出的多张图尺寸可以不同。按「最高档位 × 张数」估结算，会系统性偏高。
@@ -200,11 +196,6 @@ BAD_CASES = [
 
 ## 收尾
 
-1. **顺序不是条件** —— `await` 拿到退出码不等于成功，前置失败要靠显式分支让发送次数为零，并用计数器测它
-2. **稳定不是独占** —— 余额差要归给一条请求，先取得账号独占交接；污染样本保留原值、剔除通过数、换名重测
-3. **别人的区间也要保护** —— 自己按明细核费，照样会污染别人的余额差，发前协调、收尾回传
-4. **预扣不是结算** —— 按上限冻结、按实际产出收，兜底分支让「没超预扣」失去意义，要独立量产出、独立算公式
-5. **用例先自证** —— 「非法」输入先看它真的失败，判定改了就离线重算，素材先量再交
-6. **阶段和入口先确认** —— 预装、小范围验证、放量各有判据；入口不通，第一时间停
+下次复查这一批请求，我会先找三样东西。脚本有放行和拒绝两组发送计数吗？账号交接能覆盖从读余额到结算落账的整段时间吗？多图那一单留了每张图的实际尺寸吗？
 
-回头看，这几次的错几乎都不是「不知道」，而是「知道但没落到执行的那一层」。清单上写着要独占，读过还会漏；写着前置失败要停，批量脚本照样发。我现在的做法是：能写成代码的约束就写成闸门，并且测「发送次数」这一个数；写不成代码的，比如跨窗口协调，就把它变成发送前必须产出的一份记录。付费测试的整体设计见[按次付费接口的测试设计](/blog/billing-regression/paid-test-design/)，计费规则本身的暗坑见[计费规则的几个暗坑](/blog/billing-regression/billing-rule-pitfalls/)。
+第一项缺了，可以离线补测。后两项缺了，原来的账就可能说不清，得保留原始读数，另开一单重测。排单方法见[按次付费接口的测试设计](/blog/billing-regression/paid-test-design/)，复算时用到的边界见[计费规则的几个暗坑](/blog/billing-regression/billing-rule-pitfalls/)。

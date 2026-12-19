@@ -1,6 +1,6 @@
 ---
-title: "把 RAG 项目部署上云的那天，我踩了五个坑"
-description: "Spring Boot + pgvector + Vue3 第一次用 Docker Compose 上云踩的五个坑：首启连库失败、子命令不读 .env.prod、上传链路走混、向量维度写死在建表 SQL、initdb 只在空卷时跑。"
+title: "五篇文档都显示 SUCCESS，为什么 RAG 一条来源也找不到"
+description: "第一次用 Compose 部署，应用连不上数据库，换了上传接口又查不到来源。最后发现 Java 要 1024 维，旧卷里的表还写着 4096。"
 pubDate: 2026-07-29
 tags: ["Docker", "Docker Compose", "pgvector", "PostgreSQL", "部署", "RAG"]
 series: "rag"
@@ -8,9 +8,9 @@ seriesLabel: "RAG 项目"
 seriesOrder: 8
 ---
 
-> 一句话总结：这个 RAG 项目本地跑了几个月都很稳，为了对外演示要把它部署到阿里云 ECS 上。我给自己估的时间是「一下午」——毕竟 Dockerfile 都写好了、`docker-compose.prod.yml` 也 review 了好几遍。实际花了 **3.5 小时**，踩了 **5 个坑**。这篇把每个坑的现象、根因、修复原样记下来，尤其想强调其中几个「本地写 compose 时根本想不到会翻车」的点。
+> 一句话总结：我改过环境变量，也改过建表文件。直到进数据库看了实际列类型，才发现运行中的表一次都没变过。
 
-## 0. 起因
+## 0. 本地一个个启动，上云后一起启动
 
 项目是一个基于 Spring Boot + pgvector 的 RAG 系统，本地开发时是这样跑的：
 
@@ -35,7 +35,7 @@ web
 
 我提前一天把 `docker-compose.prod.yml` / 后端 `Dockerfile` / 前端 `Dockerfile` / `nginx.conf` / `.env.prod.example` 都写好了，看着挺完整的。真到服务器上一跑——每一个都出问题。
 
-## 1. 首次 `docker compose up`：pgvector 还在初始化，app 已经连上去崩了
+## 1. 首次启动，为什么 app 连接数据库被拒
 
 现象：
 
@@ -53,7 +53,7 @@ rag-web          Up 45 seconds
 
 app 直接退出了。日志翻上去，是 Spring Boot 启动时连 pgvector 报 `Connection refused`——但 pgvector 明明在跑啊。
 
-**根因**：我在 `docker-compose.prod.yml` 里配了：
+我先翻出服务依赖配置。
 
 ```yaml
 app:
@@ -64,17 +64,16 @@ app:
 
 意思是「等 pgvector healthy 了再起 app」。
 
-更正：我当时写的解释是「`service_healthy` 有超时，等不到 healthy 就放行 app」，这不对。Compose 会一直等依赖变成 healthy；依赖被判 unhealthy 时，Compose 报错（`dependency failed to start`），不启动 app。另外，postgres 官方镜像本身不带 HEALTHCHECK，`pg_isready` 这条检查是我自己在 compose 里写的。
+我起初把它解释成「等超时了，Compose 就放行」。这是我写错了。[Compose 对启动顺序的说明](https://docs.docker.com/compose/how-tos/startup-order/)讲得很清楚，`service_healthy` 要等健康检查通过。问题在于我检查的到底是什么。
 
-真正的原因出在首次初始化，分两层。
+**第一次启动有两件事需要分别查。**
 
-第一层是健康检查报早了。postgres 镜像首次启动时，会先起一个临时实例跑 `docker-entrypoint-initdb.d/*.sql`。官方文档写明，这个临时实例只监听 Unix socket。`pg_isready` 不带 `-h` 时走的正是 Unix socket，于是在初始化阶段就报 ready，容器被判 healthy，app 跟着启动。app 走 TCP 去连，这时 TCP 端口还没开，就是 `Connection refused`。
+1. [Postgres 镜像](https://github.com/docker-library/docs/blob/master/postgres/README.md)初始化时的临时实例只监听 Unix socket。我当时用的 `pg_isready` 没有指定主机，可能在本地先报 ready。应用连的是 TCP。这个时间差可以解释连接被拒，但一张事后的 `ps` 截图还原不了启动顺序。
+2. 初始化 SQL 建完 `vector(4096)` 列，接下来就建 HNSW 索引。这一步确定有问题。[pgvector 的 HNSW 说明](https://github.com/pgvector/pgvector#hnsw)给普通 `vector` 列的上限是 2000 维。脚本在这里停掉，后面的建表语句也跟着落下了。
 
-第二层是这次初始化本身没跑完。`01_schema.sql` 里建完表，下一句是建 HNSW 索引；而向量列写的是 `vector(4096)`（为什么是 4096，见坑 4）。HNSW 最多索引 2000 维，这句直接报错，初始化脚本中断，容器退出，又被 pgvector 配的 `restart: unless-stopped` 拉了起来。重启后的容器，健康状态从头计算，所以 `ps` 里 pgvector 显示 `health: starting`，而 app 已经退出了。
+我当时又跑了一次 `docker compose up -d`，应用起来了。已有数据目录让入口脚本跳过了初始化，缺的对象却没补上。到第 5 节重建演示库，才把它们补齐。
 
-当时实际的处理是**再跑一遍 `docker compose up -d`**：pgvector 重启时数据目录里已经有库，入口脚本跳过了初始化，几秒钟就 healthy，app 一次起来。代价是库里只有那张向量表，索引和后面的表都没建上。这一点当时没发现，到坑 5 删卷重建时才一起补齐。
-
-**修复**：可复用的写法是三处一起改：
+先改对第 4 节的列定义，再处理启动时序。下面三处都救不了一条执行必定失败的建索引语句。
 
 1. healthcheck 用 `pg_isready -h localhost`，强制走 TCP，初始化阶段的临时实例不会让它提前报 ready；
 2. 加 `start_period`，给首次初始化留时间，这段时间里检查失败不计入 `retries`；
@@ -193,7 +192,7 @@ curl -X POST https://rag.chandlerblog.com/api/rag/ask \
 }
 ```
 
-sources 空！LLM 用了自己的常识胡答一通。
+回答有一整段，`sources` 却是空的。我需要的是能指回这五篇文档的答案，于是回头查写入日志。
 
 翻 app 日志才发现，向量写进 pgvector 时报错了，只是 ingest 状态没反映出来：
 
@@ -217,7 +216,7 @@ CREATE TABLE document_chunk (
 
 这个 `vector(4096)` 是**数据库表结构层的强约束**。（4096 维本身也建不了 HNSW 索引，见 [pgvector 篇的更正](/blog/rag-pgvector-migration/)。）`.env.prod` 里的 `VECTORSTORE_DIMENSION=1024` 只是 Java 侧的向量长度断言，两处**是完全独立的配置**。
 
-上线前我头脑一热选了 `Qwen3-VL-Embedding-8B`（4096 维、多模态），后来意识到演示场景纯文本 FAQ 用不到 VL 能力、还贵 10 倍，改回了 1024 维的 `text-embedding-v4`。Java 侧改完 env，SQL 里 4096 忘了改。
+我最初按 4096 维的多模态模型建表，后来演示只做文本 FAQ，换成输出 1024 维的模型。切换时我只改了应用配置。
 
 **修复**：
 
@@ -240,27 +239,15 @@ sed -i 's/vector(4096)/vector(1024)/' db/init/01_schema.sql
 
 这个机制其实是合理的——避免每次 restart 都把生产数据 truncate 一遍——但作为部署新手很容易踩。
 
-**修复**：想让 schema 变更在已有卷生效，有两条路：
+这次演示库里只有五篇可以重新导入的材料。我确认数据可以丢弃后，才移除旧卷，用改好的定义初始化新库，再把五篇重新入库。
 
-1. **删卷重来**（我选的路，反正 seed 是自动灌的）：
-   ```bash
-   dcp down -v          # -v 是关键：把 volume 也删掉
-   dcp up -d            # 重新初始化，跑 initdb.d
-   ```
-
-2. **手动跑 SQL**（保留数据的话）：
-   ```bash
-   dcp exec pgvector psql -U rag -d rag \
-     -f /docker-entrypoint-initdb.d/01_schema.sql
-   ```
-
-**怎么判断**：改了 `initdb.d` 里的 SQL，先问一句「数据卷里已经有库了吗」。有库就不会重跑，要么删卷，要么手动执行。`initdb.d` 适合每次都是全新库的场景（比如 CI 集成测试）；库要长期保留时，用 Flyway、Liquibase 这类迁移工具管 schema 变更。
+**已有业务数据时别照搬。** 先备份并验证恢复，按现有表结构写迁移。模型和维度一起换时，可以另建向量列或新表，从原文重新生成向量、建索引，确认查询切到新数据后再处理旧列。直接重跑一份含 `CREATE TABLE IF NOT EXISTS` 的初始化脚本，已有列照样可能保持原样。
 
 ## 番外：改 `.env.prod` 后 `restart` 不生效
 
 这个不算独立坑，但连着踩的。改完 `.env.prod` 想让新变量生效，本能反应是 `dcp restart app`。发现变量根本没进容器。
 
-**根因**：`docker compose restart` **不会重读 `.env.prod`**——它只是给容器进程发 SIGTERM 让它重启。env 是在容器**创建时**注入的，`restart` 前后是同一个容器实例。
+[Docker 对 restart 的说明](https://docs.docker.com/reference/cli/docker/compose/restart/)里专门提到环境变量。即使 Compose 读到了新值，旧容器仍按创建时的配置重启。
 
 改 env 后想让变化生效，必须让 compose **recreate 容器**：
 
@@ -275,7 +262,7 @@ dcp up -d --force-recreate app   # 或者显式强制
 
 同类的还有一个：`${VAR:?err}` 把空字符串也当成缺失，想允许空值要用不带冒号的写法，比如 `${VAR-}`。
 
-## 收尾
+## 这次我认哪条验收结果
 
 3.5 小时踩完这 5 个坑，最后端到端跑通了：
 
@@ -284,8 +271,4 @@ dcp up -d --force-recreate app   # 或者显式强制
 - `POST /api/rag/ask` 返回中文答案 + sources 指向源 md + tokenUsage
 - 浏览器 `https://rag.chandlerblog.com` 首页可访问，HTTPS 锁绿
 
-回头看这 5 个坑，有 3 个（1、5、番外）都跟「Docker Compose 生命周期」有关——`healthy` 什么时候放行、`initdb` 什么时候跑、`restart` 和 `up -d` 差在哪。这块是我以前只在本地跑 compose 时完全没深挖过的地方，这次踩完算是补齐了。
-
-另外 3 个（2、3、4）都跟「多层配置的联动」有关——两条 controller 数据链、Java 侧 env vs SQL 表结构、`.env` vs `compose.yml` 的透传。这些坑的共同点是：**每一层单独看都没错，跨层就错了**。以后写部署脚本我会多问一句「这个配置在几个地方定义？改了要不要同步改另一处？」
-
-如果你也在把一个本地跑得挺好的项目搬上云，希望这 5 个坑能帮你省几个小时。
+四项里，第三项最能把前面几个问题串起来。容器活着、列表有文档、任务标成成功，这些我之前都见过。问一句只能从演示文档里找到答案的问题，点回来源，才真正走过了上传、入库、检索和回答这条路。

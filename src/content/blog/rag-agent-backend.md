@@ -1,6 +1,6 @@
 ---
-title: "企业知识库 RAG + Agent 项目：系列导读"
-description: "一个 Java 17 + Spring Boot 的 RAG + Agent 学习项目的系列导读：现在的架构是什么样、每项能力在哪篇文章里讲、建议的阅读顺序，以及最初提纲里还没做的部分。"
+title: "用 Spring Boot 做知识库问答，后端还要管什么"
+description: "从一条请年假的提问出发，沿文档入库、检索、工具调用走到最后的用量记录。这份导读按问题串起 11 篇项目笔记，也列出了还在内存里、尚未落库的状态。"
 pubDate: 2026-05-12
 tags: ["Java", "Spring Boot", "RAG", "Agent", "LLM"]
 series: "rag"
@@ -8,23 +8,17 @@ seriesLabel: "RAG 项目"
 seriesOrder: 0
 ---
 
-> 一句话总结：这个项目从一个全内存的 RAG + Agent 后端起步，后来接上了 pgvector 和 PostgreSQL，补了混合检索、分块、多模态、多轮改写、Prompt Caching 和评估，最后用 Docker Compose 部署成公网演示环境，配了限流、配额和自建 Langfuse。这篇是 RAG 系列的导读：先讲现在的架构，再按能力列出对应的文章。
+> 一句话总结：模型能提出要用什么工具。谁能读到资料、工具能不能执行、答案引用了哪一段，得由后端给出依据。
 
-## 0. 这个项目是什么
+## 0. 从一句「公司请年假」开始
 
-这是我从 Java 后端转向大模型应用开发时搭的学习项目。目标不是把用户问题转发给大模型，而是模拟企业场景里落地 RAG 和 Agent 会遇到的问题：知识从哪来、能不能追溯、谁能看到什么、模型能调哪些工具、花了多少钱。
+录屏前，我在 Agent 页面选了「公司请年假流程是什么」。这句话先触发了工具执行错误，修完又接连碰到 token 和字符两道上限。[彩排记录](/blog/rag-demo-rehearsal-bugs/)里有每一步的日志。
 
-项目源码地址：
+这是我从 Java 后端转向大模型应用时做的[企业知识库项目](https://github.com/Joyman0601/RAG)。5 月 12 日写下第一版提纲时，文档、向量和会话还全在内存里。沿着这次提问往回看，能看出后来每一层为什么会加进来。
 
-```text
-https://github.com/Joyman0601/RAG
-```
+## 1. 一个问题从哪里经过
 
-本文最早是 05-12 写的项目提纲，那时文档、向量、会话都还在内存里。后面的改造各写成了一篇，这里改成导读，提纲里已经做完的部分换成了链接。
-
-## 1. 现在的架构
-
-按一次请求经过的层次列：
+要回答请假流程，系统得先把制度文档拆成能找到、读得懂、有权读的片段。如果模型提出调用检索工具，后端还得检查参数，再决定把多少结果交回去。
 
 - **接口层**：Java 17 + Spring Boot 3.3，提供问答、文档管理、Agent 和用量查询接口。
 - **入库**：上传 → 分块（固定窗口、按 Markdown 标题、按语义三种策略）→ 可选给子块加上下文前缀 → Embedding（图片走多模态端点）→ 写进 PostgreSQL + pgvector。
@@ -37,31 +31,27 @@ https://github.com/Joyman0601/RAG
 
 几个存储和开关都是「内存默认 + 配置切换」：不开 pgvector 时，整个项目仍能纯内存跑，单元测试不依赖数据库。
 
-## 2. 按能力找文章
+## 2. 按你遇到的问题选一篇
 
-建议按表里的顺序读，后一篇大多建立在前一篇的改动上。
-
-| 能力 | 文章 |
+| 如果你在处理这个问题 | 建议先看 |
 |---|---|
-| 向量库从内存换到 pgvector | [把内存里的向量库换成 pgvector](/blog/rag-pgvector-migration/) |
-| 用量记录持久化 | [把 usage 用量从内存搬进 PostgreSQL](/blog/rag-usage-persistence/) |
-| Prompt Caching | [给 RAG Agent 接 Prompt Caching](/blog/rag-prompt-caching/) |
-| 分块、父块、Contextual Retrieval | [RAG 检索召回升级](/blog/rag-chunking-parent-contextual/) |
-| 图片和 PDF 里的图 | [多模态 RAG 踩坑](/blog/rag-multimodal/) |
-| 多轮追问的指代消解 | [多轮会话 RAG](/blog/rag-conversational/) |
-| 评估集和 RAGAS 指标 | [给 RAG 搭评估](/blog/rag-evaluation/) |
-| Docker Compose 上云 | [把 RAG 项目部署上云](/blog/rag-deploy-compose-pitfalls/) |
-| 公网演示的防刷 | [演示环境的四道防线](/blog/rag-demo-hardening/) |
-| 自建观测 | [自建 Langfuse 反代到公网](/blog/rag-langfuse-selfhost/) |
-| 上线前彩排 | [录屏前的彩排](/blog/rag-demo-rehearsal-bugs/) |
+| 应用一重启，向量就得重新算 | [把内存里的向量库换成 pgvector](/blog/rag-pgvector-migration/) |
+| 想查清一次问答用了多少 token | [用量写进 PostgreSQL](/blog/rag-usage-persistence/) |
+| 每轮都在重复发同一段提示词 | [Prompt Caching 的账怎么算](/blog/rag-prompt-caching/) |
+| 检索命中了正文，却丢了标题 | [分块与父块回填](/blog/rag-chunking-parent-contextual/) |
+| 想知道向量里有没有图片信息 | [红图和蓝图的对照](/blog/rag-multimodal/) |
+| 追问「它的价格呢」找不到答案 | [多轮问题改写](/blog/rag-conversational/) |
+| 加了精排，回答真的更好了吗 | [26 道题的评估结果](/blog/rag-evaluation/) |
+| 本机能跑，上云启动失败 | [Docker Compose 部署排错](/blog/rag-deploy-compose-pitfalls/) |
+| 要把演示地址交给别人 | [限制调用和费用](/blog/rag-demo-hardening/) |
+| 要追一笔请求花了多长时间 | [自建 Langfuse](/blog/rag-langfuse-selfhost/) |
+| 单项测过了，演示还在报错 | [录屏前的彩排](/blog/rag-demo-rehearsal-bugs/) |
 
 混合检索和精排的原理在另一个系列里：[RAG 检索质量：从纯向量到混合检索 + 重排](/blog/llm-learn/02-rag-retrieval-quality/)。
 
-## 3. 几条贯穿始终的设计原则
+## 3. 哪些决定留在后端
 
-我在学习过程中形成的一个重要认知是：LLM 不是后端逻辑的替代品，它只是一个外部智能服务。后端仍然要负责参数校验、权限控制、异常处理、业务流程、日志和成本边界。
-
-落到这个项目里，是下面几条：
+假设一名员工问请假流程，检索同时找到了两个部门的制度。等答案出来再检查有没有泄露，模型已经看过两份资料了。所以我把检查放回各自能拿到证据的地方。
 
 - **sources 由后端生成**。返回给用户的引用来自实际进入 context 的 chunk，不让模型自己编。
 - **文档有 version 和 status**。解析失败、更新中的文档不参与检索，旧版本 chunk 不会被召回。
@@ -70,14 +60,9 @@ https://github.com/Joyman0601/RAG
 - **Agent 是受控的工作流**。限制步数和时间，记录每一步的模型调用、工具调用和停止原因，检测重复调用。
 - **增强功能失败就降级**。改写、Contextual 前缀、观测上报失败时，回到「未增强」的正确路径，不让主链路报错。
 
-## 4. 还没做的
+## 4. 这个版本还缺什么
 
-最初提纲里列的后续计划，已经做了的：
-
-- 存储接 PostgreSQL、向量库接 pgvector：见 [pgvector 篇](/blog/rag-pgvector-migration/) 和 [usage 篇](/blog/rag-usage-persistence/)。
-- query 改写、混合检索、精排、离线评测：见 [多轮会话 RAG](/blog/rag-conversational/)、[RAG 检索质量](/blog/llm-learn/02-rag-retrieval-quality/) 和 [评估篇](/blog/rag-evaluation/)。
-
-后面各篇还没写到的：
+读源码时，最容易高估的是持久化的范围。向量和用量能留下来，确认单、会话这些状态还有各自的改造计划。下面是原提纲里仍待完成或验证的部分。
 
 1. 确认单、审计日志、会话状态持久化。对话历史目前仍是内存 store。
 2. 用户身份从 mock 换成 Spring Security + JWT。
@@ -90,8 +75,4 @@ https://github.com/Joyman0601/RAG
 
 ## 收尾
 
-RAG 解决知识从哪里来，Tool Calling 解决模型如何连接业务系统，[Agent Loop](/blog/llm-learn/04-prompt-agent-react/) 解决多步任务编排。这些能力都要被后端的权限、参数校验、风险确认、日志和成本控制约束住。
-
-我的设计原则可以概括成一句话：
-
-> 模型可以理解意图，但不能拥有最终执行权；真正的业务边界必须在后端。
+看一次 [Agent 循环](/blog/llm-learn/04-prompt-agent-react/)，我会先找三样东西。检索实际返回了哪些片段，后端批准了哪次调用，这轮最终为什么停下。对着一次请求把这三处连起来，比从头翻完所有类更容易看懂这个项目。

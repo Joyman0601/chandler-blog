@@ -1,39 +1,33 @@
 ---
-# import-articles-sha256: 6188ad7d35cbf54b841c73f2e4f76ac34c31e16544f1faad305bfdb27f983b66
+# import-articles-sha256: d7cb777b326375517b6b0f901deacf69346d5d0e0aa09db23cd32dd88332052f
 # Imported by scripts/import-articles.mjs from posts/testing/guard-tests-three-rules.md
 # Source date: 2026-10-09
-title: "守卫测试的三个要求：改动前会红、断言打在行为上、比对全部调用方"
-description: "新写的守卫测试全绿，放到改动前的代码上也是绿的。整理几次守卫测试空转、假红的经过，以及分清存量失败、夹具别钉死实况数据、不改仓库跑临时用例的做法。"
+title: "把 bug 放回去，这条守卫测试还会通过吗"
+description: "折扣徽标还在，断言却找不到它，回到改动前的代码才发现没选中的标签页和两个不同的减号。再用共享格式化函数、过期夹具和失败集合，检验一条测试到底能拦住什么。"
 pubDate: 2026-10-09
 tags: ["守卫测试","测试设计","TypeScript","Go","Code Review"]
 series: testing
 seriesLabel: "测试与验收"
 ---
 
-> 一句话总结：新测试全绿只证明它和新代码不冲突，证明不了它在守东西。守卫测试要过三关：放到改动前的代码上会红，断言打在行为和值上，改共享函数时比对全部调用方的前后输出。
+> 一句话总结：拿旧代码试新测试，先看目标断言能不能抓住原来的错。期望值从改动之外取，动了共享函数还要逐个比对调用方。
 
-## 0. 起因：每个修复都带了守卫测试，可它们守住了什么
+## 0. 徽标还在，测试却说找不到
 
-这一个月我修了不少 bug，几乎每个修复都配了一条「守卫测试」：钉住这次修的行为，以后谁改回去就红。代码大多是我带着 Claude Code 写的，助手写测试很快，提交时测试总是绿的。
+价格表改版，实时价更低时要去掉划线的官方价和折扣徽标。助手写的测试渲染价格表，断言找不到划线价，也找不到 `-\d+%`。新代码上通过了。复核时把三份源文件换回改动前的版本，还是通过。
 
-问题出在复核上。有几次，审视时把守卫测试放到改动前的代码上跑，结果照样是绿的。也就是说，就算把 bug 原样放回去，这条测试也不会拦。还有几次反过来：测试红了，被测的东西却没坏，是测试自己的前提过期了。
+我这个月带着 Claude Code 修了不少 bug，几乎每次都留一条守卫测试，盼着以后有人改回旧行为，它能拦住。可这一次，旧行为就在眼前，测试怎么一点反应都没有？
 
-这篇把这些经过按「三关」整理，后面再补三件和守卫测试配套的事：红了以后怎么分清是不是自己引入的、夹具怎么选数据、只验收不改仓库时怎么跑临时用例。
+## 1. 第一关，把新测试放到旧代码上
 
-## 1. 第一关：放到改动前的代码上，该红的都要红
+### 正则里的减号和徽标上的不一样
 
-### 一条在新旧代码上都绿的界面守卫
-
-**现象**：一次改动要求「实时价更低时，价格表里不出现划线的官方价和 -N% 折扣徽标」。助手写了一条界面用例：渲染价格表，断言找不到划线价、找不到 `-\d+%`。新代码上绿。复核时把三份源文件退回基线再跑，这条照样通过。改动前的那一行明明带着官方价，页面会显示划线和 `−N%`。
-
-**根因**有两层，叠在一起让断言恒成立：
+旧版确实会显示划线价和 `−N%`。用例同时漏了两件事。
 
 1. 价格表组件默认停在另一个分类的标签页上，目标那一行根本没渲染。「找不到划线价」当然成立。
 2. 徽标里的减号是 U+2212（`−`），断言的正则写的是 ASCII 连字符 `-`。就算那一行渲染出来，也匹配不上。
 
-「找不到 X」这类否定断言天然容易空转：目标不在页面上，和目标被正确去掉，测出来一模一样。
-
-**修复**：先切到目标标签页，再加一条正向对照，断言目标行确实渲染出来了；正则把同形字符都收进去。
+我得先知道测试正在看哪一行，才能相信它说那里少了什么。修复后的用例先切标签页，找到目标行后只查这一行，折扣正则同时匹配两种减号。
 
 ```tsx
 it('实时价更低时不显示划线价和折扣徽标', async () => {
@@ -49,16 +43,22 @@ it('实时价更低时不显示划线价和折扣徽标', async () => {
 
 ### 怎么在改动前的代码上跑
 
-不要在正在干活的工作区里来回切。开一个改动前代码的临时检出，复用当前的依赖目录，只把测试文件拷进去：
+保留当前工作区，在新目录检出改动前的版本。下面的脚本假设两边依赖兼容、这个测试文件是新增的。先确认共同祖先就是待测修复之前的版本。
 
 ```bash
+set -eu
 base=$(git merge-base origin/main HEAD)
-git worktree add --detach /tmp/guard-base "$base"
-ln -s "$PWD/node_modules" /tmp/guard-base/node_modules     # 复用依赖，不重新安装
-cp src/__tests__/priceTable.guard.test.tsx /tmp/guard-base/src/__tests__/
-(cd /tmp/guard-base && ./node_modules/.bin/jest src/__tests__/priceTable.guard.test.tsx)
-# 期望：每一条都红；没红的逐条查原因
-git worktree remove --force /tmp/guard-base
+scratch=$(mktemp -d)
+wt="$scratch/baseline"
+git worktree add --detach "$wt" "$base"
+printf '本轮基线目录：%s\n' "$wt"
+testfile=src/__tests__/priceTable.guard.test.tsx
+test ! -e "$wt/$testfile"
+mkdir -p "$wt/src/__tests__"
+ln -s "$PWD/node_modules" "$wt/node_modules"
+cp "$testfile" "$wt/$testfile"
+(cd "$wt" && ./node_modules/.bin/jest --runTestsByPath "$testfile")
+# 保留这个临时检出查看失败行，确认只含本轮文件后再清理
 ```
 
 用 `./node_modules/.bin/jest` 而不是 `npx`：新检出里如果没有依赖，`npx` 可能去拉一个同名占位包，跑出一个看着正常的假结果。Go 项目不用另外检出，`go test -overlay` 能在编译时把改过的文件换回基线版本，第 4 节会讲。
@@ -129,11 +129,11 @@ it.each(ALL_FACTORS)('%s 的显示值等于表值', (v) => {
 
 ### 输入形状要取自被测的那个出口
 
-一次给任务 worker 的失败加错误策略：按上游错误码把失败分成「用户请求侧 / 只观察 / 致命」。守卫用例「某个 403 经换渠道出口时不计入渠道健康」在分支上绿、在改动前红，三关看着都过了。
+一次给任务 worker 加错误策略，要验证「某个 403 从换渠道的出口返回时，不记入渠道健康」。这个用例在新版本通过、旧版本失败，输入还取自生产样本。
 
-审查时翻本地栈日志，换渠道出口实际收到的文案，末尾没有那段附带状态码和错误码的后缀。用例喂的是终态出口的文案形状，因为写用例的人照着生产样本抄，而生产样本全是终态文案。生产形状下，策略里的锚点一个都不中，按 HTTP 403 直接判致命，正常渠道会被禁用。
+问题就出在样本。那些样本全是任务终态的文案，末尾附带状态码和错误码。审查时看本地栈日志，换渠道的出口收到的文案根本没有那段后缀。按这个形状输入，当时的策略匹配不上，退回按 HTTP 403 判致命，正常渠道也可能被禁用。
 
-红绿都是在错误的输入上得出的，所以「改动前会红」也救不了它。测某个出口时，输入形状要从这个出口的实测记录取：本地栈日志、回调请求体、抓包。记录里没有，就先造一条让它经过这个出口。
+该不该继续这一单、该不该禁用整个渠道，得在对应出口分别验证。先去找这个出口的回调体或日志。没有样本，就让一条可控请求走完这段路，再拿它写用例。
 
 同类的还有一条随交测试：它只配置了建任务的地址，没配查询地址，三个子用例因此失败；超时用例又被错误响应体提前判成 failed，根本没走到超时。这种情况要写成「测试夹具错误」，不能写成「业务修复无效」。后来另写了一条接线正确的测试，再拿旧的轮询器做负对照，才确认业务修复本身是有效的。
 
@@ -177,26 +177,43 @@ diff /tmp/before.json /tmp/after.json
 
 最基本的证据是在不含自己改动的基线上复跑，按用例名做集合差，不看失败条数：条数相同也可能是一个修好、一个新坏。
 
-基线放在单独的 worktree 里跑，不动当前工作区：
+基线放在单独的 worktree 里跑。示例把两份结果写进本轮新目录，先检查有没有套件被中断，再按相对路径加用例名求差集。
 
 ```bash
-./node_modules/.bin/jest --json --outputFile=/tmp/branch.json || true
-
+set -eu
+out=$(mktemp -d)
 base=$(git merge-base HEAD origin/main)
-git worktree add --detach /tmp/base-wt "$base"
-(cd /tmp/base-wt && pnpm install --frozen-lockfile >/dev/null \
-  && ./node_modules/.bin/jest --json --outputFile=/tmp/base.json) || true
-git worktree remove --force /tmp/base-wt
+printf '本轮证据和基线：%s\n' "$out"
+git worktree add --detach "$out/base" "$base"
+(cd "$out/base" && pnpm install --frozen-lockfile)
+run_jest_report() {
+  local rc=0
+  ./node_modules/.bin/jest --json --outputFile="$1" || rc=$?
+  printf '%s rc=%s\n' "$1" "$rc"
+  test -s "$1"
+  test "$rc" -le 1
+}
+run_jest_report "$out/branch.json"
+(cd "$out/base" && run_jest_report "$out/base.json")
 
-python3 - <<'EOF'
-import json, os
-def failed(path):
-    d = json.load(open(path))
-    return {f"{os.path.basename(r['name'])} :: {a['fullName']}"
+python3 -B - "$out" <<'EOF'
+import json, sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+def failed(path, root):
+    d = json.loads(path.read_text())
+    if d.get("wasInterrupted") or not d["numTotalTests"]:
+        raise SystemExit(f"未跑完或没有用例：{path}")
+    if any(r["status"] == "failed" and not r["assertionResults"] for r in d["testResults"]):
+        raise SystemExit(f"有套件未执行到断言：{path}")
+    print(path.name, "用例总数", d["numTotalTests"], "跳过", d["numPendingTests"])
+    return {(str(Path(r["name"]).resolve().relative_to(root.resolve())), a["fullName"])
             for r in d["testResults"] for a in r["assertionResults"] if a["status"] == "failed"}
-base, branch = failed("/tmp/base.json"), failed("/tmp/branch.json")
-print("本分支新增的失败：", sorted(branch - base) or "无")
-print("本分支修好的：", sorted(base - branch) or "无")
+base = failed(out / "base.json", out / "base")
+branch = failed(out / "branch.json", Path.cwd())
+print("仅本分支失败：", sorted(branch - base) or "无")
+print("仅基线失败：", sorted(base - branch) or "无")
 EOF
 ```
 
@@ -238,11 +255,11 @@ Go 的对应写法是 `go test -json ./...`，取 `Action == "fail"` 且带 `Tes
 
 有一类假红是夹具自己过期了。我有一份由脚本从远端实况生成、再由对账脚本逐行核对的分支清单页，还配了反向对账：故意篡改页面，看对账能不能抓到。
 
-**现象**：重采数据后，「把一条待检查行改成搁置」那一例报 NOT CAUGHT；校验脚本里「给一条待检查行塞一个打开的 PR，应被记成 PR 已开」的正向用例也在同一轮变红。页面本身没有任何错。
+有次重采数据后，两条用例一起红了。一条把「待检查」篡成「搁置」，对账却报 NOT CAUGHT。另一条给待检查行加一个打开的 PR，等不到「PR 已开」。
 
-**根因**：两处用例都写死了同一条分支行。前一天它确实是待检查；这一轮它被合入，状态按规则算成了已合并。篡改用的 `replace('data-status="review"', ...)` 在那一行上找不到目标，等于什么都没改，对账当然「抓不到」。夹具把一个会随外部实况变化的事实当成了常量，失效时表现成「被测对象坏了」，于是先去查页面和生成器，白查了一轮。
+两条都写死了同一个分支。昨天它确实待检查，今天已经合并。`replace('data-status="review"', ...)` 连要改的字都没找到，页面当然和原来一样。
 
-**修复**：选行按条件算，开头断言前提成立，篡改后断言内容真的变了：
+改成按条件找行，动手前后各确认一次。先查行还在不在，再查篡改到底改了什么。
 
 ```python
 victim = next((r for r in rows if r["status"] == "review" and not r["pull_requests"]), None)
@@ -276,12 +293,6 @@ cd <仓库前端目录>
 
 ## 收尾
 
-1. **改动前会红** —— 新测试拷到基线检出上跑，每条都红；否定断言前先加一条正向对照。
-2. **红在对的地方** —— 失败行号要正好是被测断言；变异只让它读的那份输入失效。
-3. **断言打在值上** —— 「渲染值等于表值」，不是「不出现某种格式」；期望值从改动之外取。
-4. **输入取自被测出口** —— 测哪个出口，就从哪个出口的实测记录取输入形状。
-5. **改共享函数比全部调用方** —— 改前改后各导出一份，diff 解释得了才算验证。
-6. **按用例名比失败集合** —— 不比条数；先看每个包的通过数，排除 panic 中断。
-7. **夹具按条件选行** —— 开头断言前提，篡改后断言内容真的变了，选空时有退路。
+回到价格表，现在我会先要一份旧版的失败输出。要是失败信息写的是找不到 Model X，得先把目标行调出来。等到它指出这一行多了划线价或折扣徽标，才轮得到我看新版有没有通过。
 
-回头看，这些坑的共同点是：测试的红绿和被测行为之间少了一环证明。我现在给自己定了一条规矩：一条守卫测试交出去之前，要能回答「把 bug 放回去，它红在哪一行」。答不上来，就说明它还只是一条和新代码不冲突的测试。机器闸（交付前自动跑、不过就拦下的检查）和检查为什么会「全绿但没守住」，另一篇[两次「假完成」之后](/blog/testing/fake-done-and-gates/)讲的是同一件事在交付层面的样子。
+整套检查都通过，交付仍可能漏掉需求，见[两次「假完成」之后](/blog/testing/fake-done-and-gates/)。

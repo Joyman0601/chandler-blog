@@ -1,6 +1,6 @@
 ---
-title: "录屏前的彩排：让我修完三个能毁掉演示的 bug"
-description: "录屏前彩排撞上三个能毁掉演示的 bug：Langfuse 的 latency 和 cost 为 0、Agent 报 TOOL_EXECUTION_FAILED、TOKEN_BUDGET_EXCEEDED。按修复顺序复盘，再谈哪些通路能重试。"
+title: "两小时的录屏彩排，一句「怎么请年假」报了三次错"
+description: "第一次工具调用失败，下一次超了 token 预算，再下一次卡在字符上限。沿同一个问题看 Agent 如何走到 SUCCESS，再回头查面板上的两个零。"
 pubDate: 2026-08-01
 tags: ["Agent", "LLM", "重试", "可观测性", "Langfuse", "RAG"]
 series: "rag"
@@ -8,9 +8,9 @@ seriesLabel: "RAG 项目"
 seriesOrder: 11
 ---
 
-> 一句话总结：录屏前我信心满满对着脚本先做了一次彩排——毕竟功能都测过了、Langfuse 也接上了、Agent 三个工具场景也验证过。结果两个小时里连撞三个能毁掉整场演示的 bug：Langfuse UI 里 latency 显示 0 秒（讲「可观测性」时观众看到 0 秒会尴尬）、Agent 处理「公司请年假」稳定报 `TOOL_EXECUTION_FAILED`（讲 Agent 演示时正好翻车）、以及 `TOKEN_BUDGET_EXCEEDED`。这篇按修复顺序复盘，最后聊聊哪些 LLM 通路能直接加重试、哪些要加条件。
+> 一句话总结：年假流程这道题，先后卡在连接重置、2650 个 token 和 3183 个字符上。我每修一处，就拿原题从头再走一次。
 
-## 0. 起因：彩排的必要性
+## 0. 我原本给 Agent 留了两分钟
 
 录屏脚本是我提前一天写好的，7 分钟 6 段：
 
@@ -28,9 +28,9 @@ seriesOrder: 11
 - 段 3 Agent 演示「公司请年假」→ **报错 `TOOL_EXECUTION_FAILED`**
 - 段 5 Langfuse trace → **latency: 0ms, cost: $0.00**
 
-一段废掉、一段观感极差。要不是彩排先跑一遍，明天拿录屏给人讲 Langfuse 那段就直接抓瞎。
+我把脚本先放到一边。第 5 段有两个零，看起来是一个问题，得分开查。第 3 段更麻烦，修完第一处才看得到下一处。
 
-## 1. Bug 1：Langfuse UI 里 latency = 0 和 cost = 0
+## 1. Langfuse 上的耗时和费用为什么都是零
 
 **现象**：Langfuse 面板打开，随便挑一条 trace，右上角显示 `Latency: 0ms`、`Cost: $0`。子 generation 里 token usage 有值、内容也完整，就是耗时和成本全零。
 
@@ -96,9 +96,9 @@ void generationBody_startTimeIsLatencyMsBeforeEndTime() {
 }
 ```
 
-**小结**：Langfuse UI 是从 event 事件体的 `startTime` / `endTime` 减出 latency 的，**不是从 SDK 侧上报的 `latencyMs` 字段直接展示**。埋点时得同时给两个时间戳，不能只给耗时。这是可观测性 SDK 里常见的**「传的和展示的字段错位」**问题。
+复查时可以选同一条新 generation，先用两个时间戳相减，再拿输入、输出用量分别乘对应单价。两个零靠两套数据才能解释。
 
-## 2. Bug 2：Agent「公司请年假」稳定报 TOOL_EXECUTION_FAILED
+## 2. 年假问题停在 TOOL_EXECUTION_FAILED
 
 **现象**：Agent 页选「公司请年假流程是什么」，稳定失败。日志：
 
@@ -111,7 +111,7 @@ Caused by: java.net.SocketException: Connection reset
 
 工具 `search_knowledge_base` 因为外部 embedding API 抖了一下（`Connection reset`）就直接抛错，整个 Agent 循环崩掉。
 
-**根因**：外部 API 调用**没有重试机制**。DashScope 的 embedding 服务偶尔有 RST 包，几十毫秒内的抖动，正常应该重试一次就成功。但我的 `EmbeddingClient.embed` 里是 JDK `HttpClient.send` 直调，抛错就往上抛。
+当时的日志能定位到 embedding 请求遇到了连接重置。至于连接在哪一端断开、为什么断开，仅凭这一条异常还看不出来。原来的实现遇到它就结束整个工具调用。
 
 **修复**：加**有选择的一次重试**：
 
@@ -152,8 +152,8 @@ private boolean isRetriableIoError(IOException ex) {
 | 错误类型 | 这次重试吗 | 原因 |
 |---|---|---|
 | Connection reset / RST | 重试一次 | 瞬时网络抖动，重试通常能过 |
-| Broken pipe | 重试一次 | 类似瞬时 |
-| HttpTimeoutException | 不重试 | 服务端已经在慢，立刻重试只会更糟 |
+| HttpTimeoutException | 不重试 | 这条链路没为第二次等待留预算 |
+| HTTP 4xx | 本次不处理 | 需要按具体错误区分，例如参数错误与限流 |
 | HTTP 4xx | 不重试 | 请求本身有错，重试没用 |
 | HTTP 5xx | 这次没加 | 502、503 这类多半是瞬时的，可以带退避重试一次；这次先只处理连接层错误 |
 | LlmException（自己抛的） | 不重试 | 业务层已经判定是错，重试放大成本 |
@@ -165,19 +165,15 @@ private boolean isRetriableIoError(IOException ex) {
 
 写完 embed 和 rerank 的重试，我特意确认了一下 `LlmClient.generateWithUsage` / `streamChat`——**这两个 chat 通路这次没加重试**。
 
-原因是 chat 调用**不是幂等**的：
+我能接受为这次检索再做一次向量化或精排，也得把额外耗时和可能的费用记上。换成聊天请求，我先要知道第一份请求走到了哪儿。
 
-- **每次都可能返回不同结果**：LLM 生成本身有随机性（temperature > 0）。
-- **成本会翻倍**：每次 chat 调用都要过 token 计费，重试一次就是两次成本。
-- **观测会错位**：重试成功了显示 200ms 完成，实际用户等了 400ms（等了两次 API）。
+**客户端没收到首字节，仍有可能是上游已经在生成。** 这时重发，可能多付一次钱。流式答案如果已经显示了一半，从头再发还会让用户看到重复或接不上的文字。
 
-Embedding 就没这些问题——同样的输入必然生成同样的向量，重试成本是「一次 embed 请求」（比 chat 便宜 100 倍），观测上重试也没什么可展示的（用户不关心 embedding 花了多久）。
+这次我保留了 chat 的原行为。以后要加重试，我会先区分能确认请求没发出、已经发出但结果未知、已有部分输出这三种情况，每一次尝试单独记耗时和用量。[网关那边的重发判断](/blog/model-onboarding/resend-by-stage-not-error-text/)讲得更细。
 
-**怎么判断**：看三件事——**幂等性、成本、可观测**。embed / rerank 三条都过关，可以直接重试。chat 不是一律不能重试：连接在发请求阶段就断了、确认上游没有产出（流式还没收到任何字节）时，重试一次通常是安全的；重试要单独记一条日志或 span，用量和耗时才不会算错。已经开始输出的流式回答，就不要整段重来了。
+## 4. 工具返回三段原文，输入超了 1150 个 token
 
-## 4. Bug 3：TOKEN_BUDGET_EXCEEDED
-
-修完 Bug 2，「公司请年假」不报 TOOL_EXECUTION_FAILED 了。跑一遍——**新报 `TOKEN_BUDGET_EXCEEDED: 2650 > 1500`**。
+修完连接问题，「公司请年假」不报 TOOL_EXECUTION_FAILED 了。跑一遍——**新报 `TOKEN_BUDGET_EXCEEDED: 2650 > 1500`**。
 
 **现象**：Agent 循环走了两步：
 1. 第 1 步：调 `search_knowledge_base` 检索「公司请年假」，返回 3 篇 chunk。
@@ -185,7 +181,7 @@ Embedding 就没这些问题——同样的输入必然生成同样的向量，�
 
 **根因**：我把 chat/RAG/Agent 三条通路的 token 预算全部用同一个配置 `chatMaxInputTokens=1500`。这个 1500 是给 RAG 单轮 ask 设的。**Agent 通路不一样**——它每一步都要把 [tool observation 累积到上下文里](/blog/llm-learn/04-prompt-agent-react/)，这次年假那篇的 3 个 chunk 拼起来就超过了 2000 token。RAG ask 同样会把检索到的 chunk 放进 prompt，但它没撞上 1500，因为 RAG 拼资料时另有一道上下文预算：`buildContext` 按 `ragMaxContextTokens`（默认 1200）往里装 chunk，装不下的直接截掉；调 LLM 前的那次检查，上限也是 1500 加上这 1200。Agent 的 observation 没有这道截断，3 个 chunk 原样拼进去，就超了。
 
-用一个预算兜三条通路，最短板决定天花板。
+工具返回的三段原文也算下一轮输入。这笔开销在我挑 1500 这个数时漏掉了。
 
 **修复**：Agent 独立预算：
 
@@ -208,7 +204,7 @@ tokenBudget.checkBeforeLlm(estimatedTokens, props.agentMaxInputTokens());
 
 ## 5. 修完 token 又撞字符预算——第二层护栏
 
-以为 Bug 3 修完了，rebuild、部署、再跑「公司请年假」。**新的报错**：
+以为放宽 Agent 的 token 预算就够了，rebuild、部署、再跑「公司请年假」。**新的报错**：
 
 ```
 LlmException: 输入长度超限：3183 > 2000 (maxInputChars)
@@ -230,28 +226,22 @@ app:
 
 `.env.prod` 里 `LLM_MAX_INPUT_CHARS=8000` 早就设了，但**没在 compose.yml 的 environment 段列出来，就不会进容器**。env 文件只用来替换 compose 文件里的 `${...}`，见[部署那篇的坑 2](/blog/rag-deploy-compose-pitfalls/)。教训是：`.env.prod` 里加了新变量，`compose.yml` 里也要跟着列一遍。
 
-**小结**：**双层预算是必要的**。token 预算限 LLM 侧成本，字符预算是 defensive coding 挡畸形输入。两道预算是独立护栏——token 是内容语义维度，字符是输入体积维度。Agent 循环的 observation 会累积长文本，两个维度都要给 Agent 单独放宽，不能和 chat/RAG 共用。
+这两个数很容易看串。2650 是 Agent 拼完消息后估的 token 数，3183 是客户端检查的字符数。改前者的上限，后者照样能拒绝请求。
 
 ## 6. 最终验收
 
-三个 bug 全部修完，四条 commit 顺次推上去，服务器 `dcp up -d --build`。彩排第二遍：
+四次提交部署后，我重新走了一遍录屏脚本。
 
 - 段 1-2：OK
 - 段 3 Agent「公司请年假」：**跑通了**，Agent 3 步返回完整流程答案，`stopReason: SUCCESS`
-- 段 5 Langfuse trace：**latency 显示 4.2s，cost 显示 $0.0012**（qwen-plus 定价）。时间戳修复管的是 latency；cost 能显示出来，靠的是第 1 节在 Langfuse 里补的那条 `qwen-plus` 价格定义，第二遍彩排产生的都是新 trace，所以按新价格算出了成本
+- 段 5 的新 trace 显示 4.2 秒和 $0.0012。前者来自修好的起止时间，后者按面板里的 `qwen-plus` 价格估算。这里记录的是面板读数，不能当作供应商结算凭证。
 
 段 5 的 chat 气泡也正常显示（这个是[自建 Langfuse 那篇](/blog/rag-langfuse-selfhost/)里的第 6 个坑修的），Agent 那段的 sources 也命中了年假 md。
 
 彩排一共花了 2 小时——1 小时修 bug + 1 小时来回部署 + 排 env 透传。第二天正式录屏一遍过，7 分钟按脚本走完。
 
-## 收尾
+## 下次彩排，我还会带上这篇年假文档
 
-回头看这次彩排暴露的三个 bug，共性是**「本地跑得挺好、上线后特定场景才翻车」**：
+本地那几段短材料拼起来只有约 800 个 token，换成演示站的年假文档，三段就够把预算顶穿。要是我修完连接问题就换一道短问题，后面两处可能一直藏到正式录屏。
 
-- **Bug 1**（Langfuse latency=0）：本地 SDK 上报了、DB 里有值、只是 UI 展示逻辑跟我以为的不一样。**触发条件是「用户认真看 UI 才发现」**——彩排前我根本没细看 latency 数字。
-- **Bug 2**（Connection reset）：本地网络稳定基本不复现，云上访问 DashScope 偶尔抖一下就翻车。**触发条件是「跨公网 API」**。
-- **Bug 3**（token 超限）：小知识库的 chunk 短，observation 加起来也就 800 tokens，不撞预算；生产的 5 篇脱敏 md 里年假那篇特别长，3 chunk 拼起来就爆。**触发条件是「文档长度分布」**。
-
-三个 bug 都不是「代码写错」这种低级错误——都是「假设跟实际对不上」。这也是我这次学到最重要的一课：**彩排是必要的，因为很多 bug 只有在「按用户视角完整走一遍」时才会暴露**。单元测试测不出 Langfuse UI 展示问题，集成测试测不出跨公网抖动，本地 debug 测不出文档长度分布。
-
-上线前做质量保障，测试覆盖率、CI/CD 之外，我最想加上的一步是彩排：**「按看演示的人的视角完整走一遍」比任何单点测试都能发现问题**。这是从生产事故里学的，也是这次录屏 3 小时投入里最值得的一部分。
+所以这道题值得留在回归里。把文档、问题、工具返回的片段数一起留住，走到 `SUCCESS` 后还要打开那一条 trace，看来源、耗时和用量能不能跟刚才看到的答案对上。

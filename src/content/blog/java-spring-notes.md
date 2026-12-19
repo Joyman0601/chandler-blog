@@ -1,47 +1,43 @@
 ---
-title: "Java 与 Spring 文章索引"
-description: "本站 Java / Spring 方向文章的入口：从单体到微服务的电商 demo 系列、接手一个 RuoYi 微服务业务模块的踩坑实录，以及 JeecgBoot 源码阅读，每篇一句话说明讲什么。"
+title: "Java 与 Spring 阅读路线，从搭服务、接模块到读源码"
+description: "20 篇文章按三种任务分组。自己拆服务看电商练习，接手现有模块看 RuoYi，追框架内部实现看 JeecgBoot。"
 pubDate: 2026-02-23
 tags: ["Java", "Spring", "后端", "索引"]
 ---
 
-> 这一页是 Java / Spring 方向文章的目录。三个系列从不同角度切入：自己从零搭一套微服务、接手别人的微服务项目、读一个开源框架的源码。不知道从哪开始，可以先读各系列的第一篇总览。
+> 如果你正卡在一个具体报错上，直接从下面找症状。想系统地读，先看电商练习里一个组件为什么出现，再看接手项目时谁在维护它。
 
-## 1. 从单体到微服务（自己搭一套电商 demo）
+## 自己拆一个电商应用
 
-用一套「用户 / 订单 / 库存」的极简电商 demo，从零把微服务的核心模式逐个跑一遍。
+- [一笔订单经过哪几个进程](/blog/ms-learn/00-overview/) · 从用户、订单、库存三个进程出发，按下单请求经过的位置读 Nacos、网关、远程调用、会话、熔断、事务、消息和追踪。
+- [关掉 9012 后谁还在连它](/blog/ms-learn/01-nacos-discovery-config/) · 用 Nacos 注册两个用户服务实例，观察调用方在实例下线后怎样更新列表，再用同一套环境测试配置刷新。
+- [网关放行后为什么又报 400](/blog/ms-learn/02-gateway-auth/) · 沿 Spring Cloud Gateway 的一条路径看过滤器、路由和后端映射。一个问候接口，最后竟然在做字符串转 Long。
+- [在订单服务里写三种远程调用](/blog/ms-learn/03-feign-vs-dubbo/) · 把订单服务查用户的调用换三种写法，比较接口放哪、谁构造请求、单模块怎么构建，再复盘两组各 30 次的计时。
+- [同一个登录态，两个进程怎么读](/blog/ms-learn/04-distributed-session/) · 沿着 Sa-Token 写入 Redis 的两条记录看 loginId 如何跨进程传递，再分清响应正文里的 401 和真正的 HTTP 状态码。
+- [每次都报错却不熔断](/blog/ms-learn/05-sentinel/) · 把异常比例、最小请求数和一秒统计窗口摆在一起看。再从 fallback 和 blockHandler 的返回值判断，调用到底发出去没有。
+- [两次 500 相差五件库存](/blog/ms-learn/06-seata-at/) · 沿三次下单读懂 Seata AT 的本地提交、全局锁和 undo_log。响应码相同，数据库里的库存却能看出谁做了补偿。
+- [积分消息发出后如何确认](/blog/ms-learn/07-rabbitmq/) · 一笔积分可能没发出、没进队列、消费失败，也可能被记两遍。沿订单事件找每一段的确认信号，区分跑过的 demo 和后补的可靠投递示例。
+- [用一个 traceId 追到库存服务](/blog/ms-learn/08-observability/) · 先按 ID 找回被监控请求挤走的 POST，再检查 Feign 出站和库存服务入站。最终串起了两个后端进程，网关这一段仍未打通。
 
-- [从单体到微服务：我用一套极简电商 demo 学了什么](/blog/ms-learn/00-overview/)：系列总览和收尾复盘，列出每一步要解决的问题和整体踩过的坑。
-- [注册发现与配置中心：服务靠「名字」找到彼此](/blog/ms-learn/01-nacos-discovery-config/)：用 Nacos 做服务注册发现和动态配置，以及服务发现是最终一致这个坑。
-- [API 网关与统一鉴权：把横切关注点提到入口](/blog/ms-learn/02-gateway-auth/)：用 Spring Cloud Gateway 统一做路由和鉴权，以及 WebFlux 不能引 servlet 依赖的坑。
-- [服务间通信：Feign 与 Dubbo 两种姿势对比](/blog/ms-learn/03-feign-vs-dubbo/)：同一个跨服务调用分别用 RestTemplate、Feign、Dubbo 实现，对比声明式 HTTP 和 RPC。
-- [分布式会话：登录态凭什么跨进程共享](/blog/ms-learn/04-distributed-session/)：用 Sa-Token + Redis 把登录态放到进程外，让签发和校验两端共享。
-- [限流与熔断：下游病了，怎么不被拖死](/blog/ms-learn/05-sentinel/)：用 Sentinel 给入口限流、给下游熔断，以及熔断没触发其实是请求密度不够。
-- [分布式事务：跨服务写操作怎么「要么全成要么全滚」](/blog/ms-learn/06-seata-at/)：用 Seata AT 模式做全局事务，讲 TC / TM / RM 三个角色和 undo_log 回滚。
-- [事件驱动与可靠消息：异步解耦后冒出的新问题](/blog/ms-learn/07-rabbitmq/)：用 RabbitMQ 做异步事件，以及随之而来的幂等、重试和死信队列。
-- [可观测性：微服务出了问题怎么定位](/blog/ms-learn/08-observability/)：指标、日志、链路追踪三件套落地，以及 traceId 在 Feign 调用中断开的排查。
+## 接手一个已有的 RuoYi 模块
 
-## 2. 微服务新人踩坑实录（接手一个 RuoYi 业务模块）
+- [第一次交付先看哪几篇](/blog/ruoyi-newbie/00-overview/) · 从 Unknown database 到测试环境找不到 Dubbo 方法，记录我怎样把一个新模块接进已有系统。八篇可按故障跳读。
+- [沿请求找到新模块的位置](/blog/ruoyi-newbie/01-architecture/) · 沿一条请求分清网关、业务模块、公共接口和系统服务的职责。接着看租户条件为什么没出现在写下的查询里。
+- [第一次启动从哪条错误查起](/blog/ruoyi-newbie/02-environment-setup/) · 从缺业务库到读错 Nacos 命名空间，再到网关 404 和接口 403。每一步先找发出错误的组件，再查它实际读到的配置。
+- [本地有方法，远端却找不到](/blog/ruoyi-newbie/03-remote-collaboration/) · 一项按姓名查区域的需求牵动了三个模块。沿配置库、业务库和服务版本拆开看，为什么共享数据还不够。
+- [一个区域关联三个网点，按谁分页](/blog/ruoyi-newbie/04-code-patterns/) · 从区域列表的主表分页和批量回填开始，看关联表更新、租户内重名校验、远程服务注入和字段翻译分别发生在哪一步。
+- [导出能用，导回去却丢值](/blog/ruoyi-newbie/05-dict-and-excel/) · 一个类型字段在页面显示中文、数据库存一位编码。把编码、标签和陌生值各走一遍，再处理单行错误拖累整批导入的问题。
+- [19 位 ID 的最后几位去了哪儿](/blog/ruoyi-newbie/06-snowflake-id-precision/) · 把列表原始响应、页面拿到的值和详情请求逐位比对。用两条相邻的雪花 ID 演示 JavaScript Number 为什么会把它们认成同一个数。
+- [同步主分支后的五个报错](/blog/ruoyi-newbie/07-dependency-avalanche/) · Nacos 超时、包不存在、命令行过长，再加上联调失败。按重新构建和服务地址变更两条线，拆开这次同步后的五个问题。
+- [把接口文档和真实响应对上](/blog/ruoyi-newbie/08-collaboration-and-summary/) · 从分页参数、成功码和按钮权限，到哪些改动需要带教一起部署。回看第一次接手模块，哪些约定值得在联调前写清楚。
 
-在一套 RuoYi-Cloud-Plus 微服务后端里，从搭环境到独立交付一个业务模块的过程。
+## 顺着 JeecgBoot 3.9.2 读源码
 
-- [从零接手一个微服务业务模块：一个新人的踩坑实录](/blog/ruoyi-newbie/00-overview/)：系列总览。
-- [01 架构全景与项目背景](/blog/ruoyi-newbie/01-architecture/)：模块怎么切分、一个请求怎么从网关流到业务模块。
-- [02 环境搭建踩坑实录](/blog/ruoyi-newbie/02-environment-setup/)：数据库初始化、Nacos 命名空间、启动顺序、网关路由这些第一周的坑。
-- [03 联合开发与远程环境](/blog/ruoyi-newbie/03-remote-collaboration/)：接远程共享环境，以及 Dubbo provider / consumer 的部署约束。
-- [04 代码分层与实现模式](/blog/ruoyi-newbie/04-code-patterns/)：分层、分页避免 N+1、租户内唯一校验等反复用到的写法。
-- [05 字典枚举与 Excel 导入导出的坑](/blog/ruoyi-newbie/05-dict-and-excel/)：两套字典机制和 Excel 导入导出里的类型陷阱。
-- [06 雪花 ID 在前端精度丢失](/blog/ruoyi-newbie/06-snowflake-id-precision/)：19 位 ID 超过 JavaScript 的安全整数范围，前端拿到的值被改写。
-- [07 同步主分支后的连锁故障：重新构建暴露的旧问题](/blog/ruoyi-newbie/07-dependency-avalanche/)：同步主分支后编译、启动、联调接连出错，逐层拆开。
-- [08 协作规范与经验总结](/blog/ruoyi-newbie/08-collaboration-and-summary/)：接口文档口径、权限命名、协作边界，以及整个过程的复盘。
+- [本地接口怎么变成一次 Feign 调用](/blog/jeecgboot/microservice-analysis/) · 顺着 ISysBaseAPI 看单体和微服务两种装配，再跟一次请求穿过 Gateway、Shiro 和下游服务，最后看失败时那个 null 交给了谁。
+- [租户条件在哪一步加进查询](/blog/jeecgboot/multitenancy-lowcode/) · 对照 3.9.2 的租户上下文、表配置和 SQL 拦截器，再看 Online 元数据。哪些路径能从公开源码确认，哪些还需要运行记录。
 
-## 3. JeecgBoot 源码阅读
+## 把同一个问题换个项目看
 
-基于 JeecgBoot 3.9.2 源码的逐层阅读。
+在电商练习里，我把网关放在统一入口。读 JeecgBoot 时，又看到下游服务自己验证身份。把两篇并排看，先画出谁发请求、谁接请求、哪一跳重新构造请求头，两个设计放在什么位置就清楚了。
 
-- [JeecgBoot 微服务实现深度解析](/blog/jeecgboot/microservice-analysis/)：微服务架构设计和认证链路的完整流程。
-- [深入 JeecgBoot 3.9.2 源码：多租户 & 低代码平台原理解析](/blog/jeecgboot/multitenancy-lowcode/)：多租户行级隔离的实现链路，以及低代码平台怎么靠元数据解释执行。
-
-## 收尾
-
-三个系列的关系：电商 demo 是自己从零搭，最容易看清每个组件为什么存在；RuoYi 实录是在别人的项目里落地，坑多在环境和协作；JeecgBoot 是读源码，看一个成熟框架怎么取舍。大模型应用方向的文章在 [大模型应用岗学习路线](/blog/llm-learn/00-overview/) 里。
+想继续看 Java 服务怎么接入检索和模型，可以转到[大模型应用学习路线](/blog/llm-learn/00-overview/)。

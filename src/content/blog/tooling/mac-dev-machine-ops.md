@@ -1,24 +1,24 @@
 ---
-# import-articles-sha256: e90674ef6abcfdfa5198eb537494f36594fdfbb8561f4f2dfc98bb506b96df7f
+# import-articles-sha256: db3e896aa71d22455a9de8b89354546a66afe28b8d22674f4709207294e308a9
 # Imported by scripts/import-articles.mjs from posts/tooling/mac-dev-machine-ops.md
 # Source date: 2026-10-22
-title: "Mac 开发机的日常排障：代理、磁盘、负载和后台进程"
-description: "一台 Mac 同时跑多个开发窗口和代理，故障看起来都像代码问题。按网络、磁盘、负载、进程的顺序，记下 Node 构建 TLS 断开、SSH 卡在密钥交换、磁盘一两天就满、负载 17 的元凶，以及停进程、切截图和 Go 只编译时的假失败。"
+title: "Mac 负载到 17.9，真是编辑器开多了吗"
+description: "两个空转了三周的浏览器进程占掉约 7.6 个核，编辑器只占 8% CPU。从这次排查讲到构建下载失败、SSH 卡住和磁盘告急，记录每次动手前后该留的读数。"
 pubDate: 2026-10-22
 tags: ["macOS","代理","开发环境","Go","命令行"]
 series: tooling
 seriesLabel: "开发环境与工具"
 ---
 
-> 一句话总结：开发机出毛病时，先问「这条连接走没走代理」「这块空间真能回收多少」「这些 CPU 和内存按应用加起来是谁」，再动手。凭感觉清缓存、关编辑器、关代理，多半清错对象。
+> 一句话总结：先对照出问题的路径和进程。网络查实际连接，磁盘看可用空间变化，卡顿按应用汇总 CPU 并核对内存压力。
 
-## 0. 起因：一台机器，好几条线同时在跑
+## 0. 十个核里，谁占了七个半
 
-我的开发机是一台 16 GB 内存的 Apple Silicon Mac。平时同时开着好几个编辑器窗口、好几个 Claude Code 会话，各自在不同的 worktree 里编译、跑测试、起本地服务；Docker 里跑着数据库；访问外网要经过本机代理。下文的排查和清理，大多是我让其中一个 Claude Code 会话（下文叫「助手」）去做的，我看结论、决定要不要动手。
+那天晚上，10 核的 Mac 一分钟负载到了 17.9，CPU 几乎没空闲。我先怀疑自己开了太多编辑器窗口。助手把进程按应用加起来，编辑器只占 8% CPU，另有两个浏览器实例加起来用了约 7.6 个核。
 
-这种机器上的故障有个共同点：看起来像代码问题。构建报 TLS 断开，像依赖坏了；`git push` 卡住，像远端挂了；测试超时，像代码变慢了。查到最后，多半是代理、磁盘、内存或者某个没人管的后台进程。
+这台 Apple Silicon Mac 只有 16 GB 内存。几个 Claude Code 会话在不同 worktree 里编译、跑测试、起服务，数据库放在 Docker 里，外网访问还要经过本机代理。我通常让其中一个会话（下文叫助手）查，自己看结果、决定要不要动手。
 
-下面按网络、磁盘、负载、进程的顺序讲，最后是两个小工具上的假失败。
+机器上的问题常从一条命令露头。构建下载字体失败，同一地址用 curl 却能打开。磁盘刚清过，过一两天又满。先从这两条线查起，第 4 节再看那两个空转了三周的浏览器。
 
 ## 1. 代理：curl 能通，Node 构建却 TLS 断开
 
@@ -90,7 +90,7 @@ Host some-host-behind-proxy
 
 | 对象 | 实测情况 | 怎么清 |
 |---|---|---|
-| Docker 匿名卷 | 用 `--rm` 起的临时数据库容器每次留下一个，一天多攒了 115 个、17.6 GB | 先确认里面没有要留的命名卷，再 `docker volume prune` |
+| Docker 匿名卷 | 一天多积下 115 个、17.6 GB，未逐一确认来源 | 列出无人引用的卷，核数据归属和用途后再决定清理范围 |
 | Go 编译缓存 | 并行编多个分支，一天长到 16 GB，修剪后约 6 小时又到 20 GB | 按 mtime 删 3 小时以上没用过的 |
 | `.next` 构建产物 | 每个检出一份，是真占用 | 先停同目录的 dev server 再删 |
 | Jest 缓存 | 在系统临时目录里，每个检出路径各一套，攒到 3.75 GB | 删一天以上没动过的文件 |
@@ -98,30 +98,31 @@ Host some-host-behind-proxy
 
 几条要单独说的：
 
-- **`docker volume prune` 删什么看版本**。Docker 23 起默认只删没被容器用着的匿名卷，要连命名卷一起删得加 `-a`；更早的版本默认就把没被用着的命名卷一起删了（文档：Docker 23.0 的发布说明）。先 `docker version` 看一眼服务端版本；
+- **匿名卷也可能有数据。** 按 Docker Engine 的《Volumes》说明，`--rm` 正常退出时会清理随容器创建的匿名卷，不能凭库存数断定每次临时数据库退出都会留下一个。另据 Docker 23.0 发布说明，`docker volume prune` 从这一版起默认清理未使用的匿名卷，旧版本范围可能更大。先核服务端版本和数据用途。
 - **Docker 虚拟盘看实占**。`Docker.raw` 是稀疏文件，`ls -l` 显示的是上限（两百多 GB），prune 之后也不变，要用 `du -sh` 看实占。prune 之后几十秒，实占从 17.7 GB 缩到 7.5 GB；
-- **Go 缓存为什么可以按 mtime 删**。Go 自带的修剪每天一次，只删 5 天没用过的条目，所以并行编译时会涨得很快。Go 读到一条缓存时，如果它的 mtime 超过 1 小时就刷新一次（文档：Go 标准库缓存实现里的 `mtimeInterval`）。所以「3 小时以上没被读过」的条目，正在编译的进程不会用到。实测 16 GB 删到 7.5 GB，并行跑着的测试没受影响。`go clean -cache` 是全删，会拖慢别的窗口，还有读到一半被删的风险；
+- **Go 缓存的修改时间只能粗筛。** 当时参考 Go 缓存实现里的 `mtimeInterval`，挑了超过 3 小时的旧文件。缓存从 16 GB 降到 7.5 GB，并行跑的测试也没受影响。这是那次观测。文件时间戳无法保证下一秒没有编译器要读它，清理前要和其他窗口协调好。
 - **pnpm 的 node_modules 量不准**。每个检出 `du` 出来约 0.8 GB，但 pnpm 在 APFS（macOS 的文件系统）上默认先用写时复制克隆，`du` 看不出它和全局仓库共用磁盘块。删它们大概省不出多少（推断，没有实测）；
 - **缓存里可能正跑着程序**。npx 起的命令行工具就从 `~/.npm/_npx/` 里运行，当时正好有一个文档校验在那里跑着，删了就把它弄断。删之前用 `pgrep -fl '/.npm/_npx/'` 看一眼；
-- **按内容认缓存，不按名字**。按目录名找 `go-cache`，误中了一个同名的第三方库源码。先看目录里是不是缓存的格式（两位十六进制分桶、`cache/download` 这类结构）再删。Go 模块缓存是只读的，删之前要 `chmod -R u+w`；
+- **按内容认缓存。** 搜 `go-cache` 误中过同名的第三方库源码。先用 `go env GOCACHE GOMODCACHE` 分清编译缓存和模块缓存，后者还可能是离线测试唯一可用的依赖副本。
 - **每一步前后各打一次 `df`**。别的窗口同时在编译、装浏览器，几分钟内剩余空间从 18 GB 掉到 11 GB。不打 `df`，就不知道这一步到底回收了多少。
 
 ```bash
 docker system df
 docker volume ls -f dangling=true
-docker volume prune -f
+# 先列清单，不在共享环境里自动清卷
 
 C="$(go env GOCACHE)"
 find "${C}" -type f -mmin +180 -exec stat -f %z {} + | awk '{s+=$1} END {printf "%.1f GB\n", s/2^30}'
-find "${C}" -type f -mmin +180 ! -name trim.txt ! -name README -delete
+# 上面的数只是候选文件合计，核实仍在运行的任务后再处理
 
 # Jest 默认缓存目录 = 系统临时目录/jest_<uid 的 36 进制>，uid 501 就是 jest_dx；换账号要重算
 T="$(getconf DARWIN_USER_TEMP_DIR)jest_$(node -p 'process.getuid().toString(36)')"
-find "${T}" -type f -mmin +1440 -delete
+find "${T}" -type f -mmin +1440 -print | wc -l
 
-npm cache clean --force
-pip3 cache purge
-brew cleanup --prune=all -s
+# 先估算包管理器缓存
+npm config get cache
+pip3 cache info
+brew cleanup -n
 ```
 
 Claude Code 会话在系统临时目录下也有按会话分的沙箱目录，可能有几个 GB。动之前先看对应会话的记录文件最后写入的时间，会话还在活动就不碰。另外，自动模式下让 Claude 批量 `rm -rf` 会被拦；工具自带的清理命令这次都放行了，删目录的部分由助手写成脚本，交给我自己跑。
@@ -145,7 +146,7 @@ sysctl vm.swapusage
 memory_pressure
 ```
 
-按应用一加，编辑器只占 CPU 的 8%。真正的元凶是两样东西。
+按应用一加，编辑器只占 CPU 的 8%。接下来要分开看两件事，谁把 CPU 跑满了，谁又占着大量内存。
 
 ### 元凶一：没人管的浏览器实例
 
@@ -171,7 +172,7 @@ curl -s --noproxy '*' -m 3 "http://127.0.0.1:${PORT}/json/list" | head
 容器只用了约 0.4 GB 内存，Docker 的虚拟机却占着 8 GB 以上不放。
 
 - Docker Desktop 的设置文件里，内存的键名是 `MemoryMiB`。文件里没有这个键就用默认值，`docker info` 里的 MemTotal 约为本机内存的一半（实测，Docker Desktop 4.x）；
-- 虚拟机用过的内存不会还给宿主机，和容器现在用多少无关；
+- 这次容器占用已经很低，宿主机看到的虚拟机内存仍然很高，两个读数不能直接相减来计算浪费；
 - 改内存必须重启虚拟机，所有容器都会停。重启策略是 `no` 的容器不会自己回来，要手动 `docker start`。
 
 设成 4096 以后，重启后 MemTotal 是 3916 MiB，虚拟机占用从 8.2 GB 降到 2.5 GB。
@@ -199,11 +200,11 @@ curl -s --noproxy '*' -m 3 "http://127.0.0.1:${PORT}/json/list" | head
 
 ### 编辑器关了，后台进程还在
 
-处理完这两样，内存里还剩 11 个 Cursor 的后台进程。它们来自三周内的三次启动，父进程都已经是 1，而 Cursor 主程序早就没在运行了。这些进程在 `ps` 里的 RSS 是 0，全被换出去了；在 `top` 的 MEM 里每个约 100 MB，合计约 0.6 GB。发 SIGTERM 后 7 个退出，剩下 4 个要 `kill -9`。
+处理完这两样，还剩 11 个 Cursor 后台进程，分属三周内的三次启动。父进程都是 1，客户端早就退出了。`ps` 显示的 RSS 是 0，`top` 的 MEM 合计仍约 0.6 GB。给这批已核实归属的进程发 SIGTERM，7 个退出，剩下 4 个最后才用了 `kill -9`。
 
 按名字筛的时候要排除 `CursorUIViewService`。它是 macOS 输入法的系统服务，名字里带 Cursor 只是巧合。
 
-那天最后还剩一个症状：鼠标拖影。系统这边已经排除了（GPU 占用 0 到 2%，WindowServer 6 到 8%），怀疑是插在 USB 3 扩展坞上的无线接收器受了干扰（推断），还没验证。后来又碰到一次解锁后鼠标卡，排查经过和活动监视器几栏内存的读法，见[看懂活动监视器的内存](/blog/tooling/mac-activity-monitor-memory/)。
+那天最后还剩鼠标拖影。采样时 GPU 占用 0 到 2%，WindowServer 6 到 8%，没看到持续高负载。无线接收器插在 USB 3 扩展坞上，干扰只是猜测，还没验证。另一次解锁后鼠标卡的排查见[看懂活动监视器的内存](/blog/tooling/mac-activity-monitor-memory/)。
 
 ## 5. 停后台进程的两个坑
 
@@ -308,10 +309,6 @@ go build -o /dev/null ./...
 
 ## 收尾
 
-1. **先问走没走代理** —— curl 能通、Node 断开，看解析地址是不是 198.18 开头；SSH 卡住，看配置里有没有全局的 `ProxyCommand`。
-2. **按真能回收的排顺序** —— Docker 匿名卷和 Go 缓存是大头，`du` 量出来的 node_modules 可能是虚的，每步前后打 `df`。
-3. **内存看 MEM 不看 RSS，按应用汇总** —— 这次的元凶是空转三周的孤儿浏览器和不还内存的 Docker 虚拟机，不是编辑器。
-4. **动手前先记对照** —— 不然改之前就坏着的东西，会被算到这次改动头上。
-5. **停进程按 PID，判断存活前先回收** —— `pkill -f` 会杀到自己，僵尸进程会让 `kill(pid, 0)` 说谎。
+那天停掉两个浏览器实例后，CPU 空闲已经回到 86%，一分钟负载却还有 14.3。要是只盯着负载数字，可能还会接着关掉本来用得好好的窗口。
 
-这些事单拎出来都不难，难在它们伪装成别的问题。现在机器一不对劲，我先跑三条命令：`scutil --proxy` 看代理，`df -h` 看磁盘，`top -l 1 -o mem` 看谁占着资源，再决定往哪个方向查。命令行本身的坑，见 [zsh 和 bash 3.2 的七个展开坑](/blog/tooling/zsh-expansion-gotchas/)；这台机器是怎么从零搭起来的，见[从零搭一台开发机](/blog/tooling/dev-env-from-zero/)。磁盘清理的分类和授权、活动监视器的内存怎么读，各有一篇续篇：[清理开发机磁盘](/blog/tooling/mac-disk-cleanup-three-kinds/)、[看懂活动监视器的内存](/blog/tooling/mac-activity-monitor-memory/)。
+我会把每次操作前后的读数放在同一行，再看下一步还有没有必要做。命令执行异常见[zsh 和 bash 的展开问题](/blog/tooling/zsh-expansion-gotchas/)，安装过程见[从零搭一台开发机](/blog/tooling/dev-env-from-zero/)。磁盘和内存后来各记了一篇，[清理开发机磁盘](/blog/tooling/mac-disk-cleanup-three-kinds/)和[看懂活动监视器的内存](/blog/tooling/mac-activity-monitor-memory/)。

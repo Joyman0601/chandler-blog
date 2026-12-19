@@ -1,26 +1,24 @@
 ---
-# import-articles-sha256: 8a50af6b5b9b26c7224fb4fd4dba881da105442c44a7af7d1288f9661f887444
+# import-articles-sha256: f0fcd6b3be2218d1ed71a20bb73023e84d2e32443d5e1227c965ed03d119ad6e
 # Imported by scripts/import-articles.mjs from posts/tooling/zsh-expansion-gotchas.md
 # Source date: 2026-10-09
-title: "zsh 和 bash 3.2 的七个展开坑：写法定死才不复发"
-description: "macOS 默认 shell 是 zsh，自带 bash 停在 3.2。bash 习惯带过来的命令，会在变量后的冒号、开头的等号、不加引号的星号、变量后的中文等地方静默出错。七个坑各给根因和写法，附一行扫「变量后紧跟中文」的 perl。"
+title: "zsh 把 Git 路径的冒号吃了，双引号也拦不住"
+description: "同一段命令从 Linux 搬到 Mac，路径少了字符，变量后面的中文成了乱码。用七个实测例子拆开 zsh、bash 3.2 和 grep 的差别，再看怎么交付可粘贴的命令。"
 pubDate: 2026-10-09
 tags: ["zsh","命令行","macOS","开发环境"]
 series: tooling
 seriesLabel: "开发环境与工具"
 ---
 
-> 一句话总结：zsh 的展开规则和 bash 有七处不同，最危险的几处不报错，只是把参数悄悄改掉。变量后面紧跟冒号或中文就写 `${VAR}`，给程序看的 `*` 和以 `=` 开头的参数加引号，不拿 `path`、`status` 当变量名，列表要拆开就用 `${=VAR}` 或数组，`grep -E` 的可选组写 `(a)?`。
+> 一句话总结：先打印程序真正收到的参数。变量边界用花括号标清，模式加引号，多参数用数组。扫描没有结果时还要看退出码。
 
-## 0. 起因：同样的坑，记下来以后又踩了好几次
+## 0. 为什么 Git 收到了 origin/mainommon
 
-换到 macOS 以后，我的终端和 Claude Code 跑命令用的都是 zsh，macOS 自带的 `/bin/bash` 是 3.2。手里的命令和脚本习惯，大多来自 Linux 上的 bash；而日常跑的命令，大部分其实是 Claude Code（下文叫「助手」）写的，它的写法也是 bash 的习惯。
+分支名是 `origin/main`，文件是 `common/config.go`。我想读主干上的文件，Git 报错时给出的却是 `origin/mainommon/config.go`。中间的冒号和第一个 c 一起没了。
 
-头几周碰到的报错五花八门：`ambiguous argument`、`==== not found`、`no matches found`、`read-only variable`、`unbound variable`、`illegal pid`。每个单独查都不难，查完也记进了笔记。可接下来两周里，助手写的命令里同样的坑又出现了好几次：给 git 的 `rev:path` 前面放变量，冒号后的字母被吃掉；分隔线 `echo =====` 让后面整段命令都没执行；bash 3.2 的脚本里一个变量后面跟了全角分号，`set -u` 当场中止。
+换到 Mac 后，我和 Claude Code（下文叫助手）都沿用了不少 Linux 上的 bash 写法。接下来几周，一条 `echo =====` 能让后半段命令不执行，变量后面接全角标点也能让脚本中止。记过一次笔记，换个路径又会遇到。
 
-这说明光知道没用，写法要变成默认的。这篇把七个坑各讲一遍，最后给一张检查清单和一行扫描命令。下文的「实测」都是在 macOS 自带的 zsh 和 `/bin/bash` 上跑的。
-
-动手之前，先弄清命令到底由谁执行。交互终端和 Claude Code 的 Bash 工具，用的都是当前账号的默认 shell，在 macOS 上就是 zsh；脚本则由第一行的 shebang 决定，`#!/bin/bash` 在 macOS 上就是 3.2。苹果一直没有升级它，公开资料里的说法是 bash 4 起换成了 GPLv3 许可。想用新版 bash，要自己装，再把 shebang 写成 `#!/usr/bin/env bash`，并确认 PATH 里先找到的是新版。拿不准时跑两条命令看一眼：
+实测时，这台机器的终端和助手命令用的是 zsh，系统 `/bin/bash` 是 3.2。把命令直接粘进终端、执行带 shebang 的脚本、显式调用 `bash script.sh`，解释器可能各不相同。先在出错的地方看进程，再查当前 PATH 里的 bash 版本。
 
 ```bash
 ps -p $$ -o comm=
@@ -42,7 +40,7 @@ git show "$T:common/config.go"
 fatal: ambiguous argument 'origin/mainommon/config.go': unknown revision or path not in the working tree.
 ```
 
-冒号和路径的首字母一起没了。换个路径又正常，看着像偶发。
+冒号和 c 都丢在 Git 启动之前。先把 `git show` 换成 `printf '%s\n'`，让 zsh 把实际传出的参数打印出来。试一次 `"$T:common/config.go"`，再试一次 `"${T}:common/config.go"`，两行的差别就是变量边界。
 
 **根因**：zsh 的历史修饰符（`:h` 取目录、`:t` 取文件名、`:u` 转大写……）也作用于参数展开。`$T:c` 里的 `:c` 被当成修饰符，冒号和 `c` 一起被吃掉。实测下来，首字母是 a、c、e、h、l、q、r、t、u 时中招；s 开头时可能直接报 `bad substitution` 并中止；p、d 开头碰巧不受影响，`"$T:$x"` 也正常。这是展开语法本身，双引号挡不住。`chown $USER:staff file` 同样会中招。
 
@@ -132,7 +130,7 @@ NEW�: unbound variable
 
 zsh 里 `"$NEW，"` 正常，`"[$NEW中]"` 却输出 `[]`，开了 `-u` 时报 `NEW中: parameter not set`。
 
-最容易误判的一点：加上 `LC_ALL=C`，两边都恢复正常。于是很自然地以为是终端编码的问题。
+临时切到 `LC_ALL=C`，两边输出碰巧都正常。要分辨是显示乱码还是变量名读错了，可以保留原来的 UTF-8 环境，只给变量名加上花括号再跑一次。
 
 **根因**：bash 3.2 在 UTF-8 locale 下，把大于等于 0x80 的单个字节算成变量名的合法字符，吃掉了中文字或全角标点的第一个字节，剩下的字节成了乱码。zsh 按 locale 把中文字（不含全角标点）算作字母，整个字并进了变量名。`LC_ALL=C` 让两者都只认 ASCII 字母，所以看起来「修好了」，其实只是掩盖。
 
@@ -156,18 +154,21 @@ perl -pi -e 's/\$([A-Za-z_][A-Za-z0-9_]*)(?=[^\x00-\x7F])/\${$1}/g' script.sh
 
 ## 6. 变量不分词
 
-**现象**：
+当时把两个进程号放在同一个变量里，直接传给 `kill`。想看看程序究竟收到了什么参数，用 `printf` 复现最方便。
 
 ```zsh
 L="123 456"
-kill $L
+printf '<%s>\n' $L
 ```
 
+这次打印和当时的错误分别是：
+
 ```text
+<123 456>
 zsh:kill:1: illegal pid: 123 456
 ```
 
-一个进程都没杀。把「命令加参数」存进变量也是一样：
+打印结果只有一行。两个进程号被当成一个参数，所以两个进程都没停。把「命令加参数」存进变量也一样。
 
 ```zsh
 R="python3 ./tool.py"
@@ -185,13 +186,13 @@ zsh: no such file or directory: python3 ./tool.py
 **写法**：要拆就明说，或者一开始就用数组；命令简写用函数。
 
 ```zsh
-kill ${=L}
+printf '<%s>\n' ${=L}
 L=(123 456)
-kill $L
+printf '<%s>\n' "${L[@]}"
 R() { python3 ./tool.py "$@"; }
 ```
 
-杀进程之后，确认进程或端口确实没了，不要只看 kill 的退出码。
+上面两次打印都应该各有两行，说明程序收到两个参数。真正要停进程时，先核 PID 的归属，操作后再确认进程或端口的状态。
 
 ## 7. grep -E 的空分支，报错退出
 
@@ -256,10 +257,6 @@ tool raw '{"name": "x", ...}'
 
 ## 收尾
 
-1. **花括号是默认写法** —— 变量后面紧跟冒号、中文、全角标点，不加花括号就可能被改掉，而且不报错。
-2. **引号挡得住 glob，挡不住修饰符** —— `*` 和 `=` 开头的参数加引号就好；`$T:c` 在双引号里照样被吃。
-3. **0 命中先看 stderr** —— `no matches found` 和 `empty (sub)expression` 都会让计数变成 0 或空。
-4. **`LC_ALL=C` 不是修法** —— 它让中文问题消失，同时也让你找不到根因。
-5. **给别人的命令按对方的用法测** —— 交互式 zsh 不认行内注释，尖括号是重定向。
+再收到 `ambiguous argument`，我会先把 Git 从命令里拿掉，用 `printf '<%s>\n'` 打印每个参数。路径先在这里少了两个字符，就不用去仓库里翻分支和文件了。
 
-这些坑的共同点是：在 bash 里能跑，就以为在 zsh 里也能跑。我现在的习惯是把写法定死，不靠每次回想规则：变量一律带花括号，模式一律带引号，扫描命令先拿一条该命中的样例跑一遍。环境本身的其他问题，见 [Mac 开发机的日常排障](/blog/tooling/mac-dev-machine-ops/)。
+同一段命令要交给别人时，我还会按对方的方式粘贴一次。脚本文件里能跑过的注释和占位符，到了交互终端可能已经换了含义。环境排查另见[Mac 开发机的日常排障](/blog/tooling/mac-dev-machine-ops/)。

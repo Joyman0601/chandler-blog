@@ -1,15 +1,15 @@
 ---
-title: "分布式会话：登录态凭什么跨进程共享"
-description: "单体把 session 存进程内存就行，微服务为什么不行？用 Sa-Token + Redis 把登录态外置，让签发 token 的服务和校验 token 的网关共享同一份登录态。"
+title: "用户服务登录，网关认人，两边怎么共享一次会话？"
+description: "沿着 Sa-Token 写入 Redis 的两条记录看 loginId 如何跨进程传递，再分清响应正文里的 401 和真正的 HTTP 状态码。"
 pubDate: 2026-01-09
 tags: ["微服务", "Sa-Token", "Redis", "分布式会话"]
 series: "ms-learn"
 seriesLabel: "从单体到微服务"
 ---
 
-> 系列第 4 篇，回收第 2 篇埋的悬念。网关说「校验 token」，token 又是 ms-user 签发的——两个独立进程怎么认同一个登录态？答案是把会话外置到 Redis。
+> 系列第 4 篇。我拿到的 JSON 里明明写着 401，客户端看到的 HTTP 状态却是 200。先跟一次成功的登录，再回头看失败响应是怎么写出来的。
 
-## 拆开单体后，session 存哪？
+## 网关和用户服务没有共享那块内存
 
 单体应用的登录态很简单：用户登录后，session 存在**进程内存**里，后续请求带上 sessionId，服务器从内存查出这个用户是谁。因为只有一个进程，内存共享毫无障碍。
 
@@ -131,7 +131,7 @@ sa-token:
 
 ## 亲手验证：分布式会话确实跨进程
 
-1. **不登录访问** `/user/whoami` → 网关返回 401 拦截（没 token）。
+1. **不登录访问** `/user/whoami`，网关拦截，响应体里有业务码 401。HTTP 状态单独看下一节。
 2. **登录**（走白名单 `/user/login`）→ 拿到 token。
 3. **带 token 访问** → 返回 `{"isLogin":true,"loginId":"88"}`。
 
@@ -144,9 +144,9 @@ Authorization:login:session:88
   # loginId 的会话数据
 ```
 
-**这就是铁证**：登录由 ms-user（进程 A）完成、token 写入 Redis；校验由网关（进程 B）完成、读同一个 Redis。两个独立进程都认这个 token，正因为它们共享 Redis。如果是单体的进程内 session，进程 B 根本看不到进程 A 的数据。
+对照 loginId 88，第一条把凭据映射到身份，第二条保存这个身份的会话数据。登录逻辑在 ms-user，网关在另一个进程。要是两端指向不同 Redis 库，写入和读取就对不上了。
 
-## 一个容易被忽略的坑：Sa-Token 返回的 HTTP 状态码默认是 200
+## JSON 里写着 401，为什么客户端还走成功分支
 
 `SaReactorFilter.setError` 里返回的 `SaResult.error(...).setCode(401)`，这个 401 是**写在 JSON body 里的 `code` 字段**，**HTTP 状态码默认仍然是 200**。
 
@@ -172,14 +172,9 @@ Authorization:login:session:88
 
 这里用的是「Redis 存 token」的**有状态**方案——token 本身只是个随机串，真正的用户信息存在 Redis，每次校验都要查 Redis。
 
-另一条路是 **JWT**：token 自身就携带了用户信息（签名保证不被篡改），校验时只需验签，**无需查存储**。Sa-Token 也支持 JWT 模式。
+另一种做法是使用带签名的 JWT。本地校验时还要按应用规则检查签发者、受众、有效期等信息，相关约束可对照 [JWT 最佳实践](https://www.rfc-editor.org/rfc/rfc8725)。要让尚未到期的凭据立即失效，往往又要引入共享状态。
 
-两者的权衡：
-
-- **Redis 存 token**：能随时让 token 失效（删 Redis 即可），但每次校验都查 Redis。
-- **JWT**：无状态、不查存储、天然适合分布式，但 token 一旦签发，到期前难以主动作废（要额外维护黑名单）。
-
-这个 demo 选 Redis 方案，是因为它更直观地体现「会话外置 + 跨进程共享」这个核心概念。
+这次练习我关心的是两个进程怎样找到同一份会话。Redis 里那两条记录把过程摆在了眼前。
 
 ## 小结
 
@@ -189,6 +184,6 @@ Authorization:login:session:88
 | 怎么共享 | Sa-Token + 同一个 Redis | 签发方写 Redis，校验方读同一个 Redis |
 | 三个一致 | token-name / Redis / 序列化 | 少一个就「这边签那边不认」 |
 | 隐蔽坑 | Sa-Token 返回 HTTP 200 | `setCode(401)` 只改 body，HTTP 状态码要另用 `setStatus(401)` 设 |
-| 另一条路 | JWT 无状态鉴权 | token 自带信息，验签即可，无需查存储 |
+| 换成自包含凭据 | 明确应该校验的声明 | 另外设计过期、吊销和权限变化的处理 |
 
-到这里，服务能互相找到、能优雅通信、登录态也能跨进程共享了——「正常情况」下整套系统跑得很顺。但分布式系统的真正考验是**异常**：[下一篇](/blog/ms-learn/05-sentinel/)我们直面[第 1 篇](/blog/ms-learn/01-nacos-discovery-config/)埋的那个伏笔——下游突然变慢、变挂，怎么不被它拖死？这就是 Sentinel 的限流与熔断。
+我会把成功登录后的身份、未登录时的 HTTP 状态和响应体分别留下来。接下来回到[第 1 篇](/blog/ms-learn/01-nacos-discovery-config/)的旧地址问题。下游还在列表里却一再调用失败，[第 5 篇](/blog/ms-learn/05-sentinel/)看 Sentinel 什么时候会停手。

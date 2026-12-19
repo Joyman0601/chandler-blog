@@ -1,24 +1,24 @@
 ---
-# import-articles-sha256: 90b9e5d1124940af0274cd1440eefa6111fbb8981efb7a59fa1a7e7cd138d2db
+# import-articles-sha256: 781347ef76de3ece84779917aec6c9b0f97403dfe8b8cdd223e5af6a7a3f9e0a
 # Imported by scripts/import-articles.mjs from posts/git-collab/worktree-multi-task.md
 # Source date: 2026-09-28
-title: "多任务并行的 git 用法：按任务隔离 worktree"
-description: "几个任务同时在一台机器上推进，又分散在互相依赖的几个仓库里。平铺的 worktree 让任务共用同一份依赖检出，构建悄悄串线。这篇讲按任务分目录、显式起点、多仓审视、同一行追加的合并、共用检出时只暂存自己的改动。"
+title: "开了两个 worktree，为什么还会用错 SDK"
+description: "两个任务各有自己的分支和目录，worker 却都从同一个相对路径读 SDK。把兄弟仓库放进任务目录后，还得核实构建依赖、Compose 项目名和共享文件的暂存范围。"
 pubDate: 2026-09-28
 tags: ["Git","worktree","多仓库","协作"]
 series: git-collab
 seriesLabel: "Git 与协作"
 ---
 
-> 一句话总结：worktree 隔离的单位是「任务」，不是「仓库」。一个任务要改的仓库和它依赖的仓库放进同一个任务目录，相对路径的依赖替换才会各归各；再加上显式起点、建完核归属、共享清单只追加，几条线并行时就不会互相踩。
+> 一句话总结：隔离任务时把相对路径指向的依赖一起隔开。建完先核仓库归属和基点，再从使用方确认构建读的是哪份源码。
 
-## 0. 起因：并行的线越来越多
+## 0. A 的 worker，编译时读了 B 的 SDK
 
-刚开始只是前端的三条线并行：三个功能各一个 worktree，各起一个 dev server，端口错开。三条线都要往同一份契约清单和页面注册表里加东西。
+A 任务的 worker 突然编译失败，翻它自己的代码看不出问题。另一个会话刚把 SDK 主检出切到了 B 的分支。两个任务明明各开了 worktree，为什么一次切换还能影响另一个目录？
 
-第一个坑来得很快。其中一个 worktree 是在主检出停在另一条功能分支上时建的，`git worktree add` 默认从当前 HEAD 切，新分支一出生就带着另一条线的代码。好在两边的提交改的文件零重叠，最后拆成了一条工具分支和一条功能分支，各自干净。
+最早我只要并行做三个前端功能。一条线一个 worktree，开发服务器各占一个端口，冲突主要在共用的契约清单和页面注册表。建目录时也吃过亏，主检出恰好停在另一个功能上，新分支跟着从当前 HEAD 切出，一开始就带了别人的代码。幸好文件没有重叠，最后拆成了独立的工具和功能分支。
 
-后来后端的活多起来，事情变复杂了。后端拆成了几个仓库：主后端网关、供应商 SDK、一个公共核心库、任务 worker。一次功能改动往往同时落在其中三个。网关和 worker 的 `go.mod` 用相对路径指向兄弟仓库：
+到了后端，一次改动常要跨网关、供应商 SDK、公共核心库、任务 worker 里的三个仓库。网关和 worker 的 `go.mod` 都用相对路径找兄弟目录。
 
 ```go
 // repo-a/go.mod
@@ -32,15 +32,15 @@ replace example.com/core => ../core
 
 ## 1. 目录约定：按任务分，依赖跟着任务走
 
-**现象**：最早 worktree 和主检出平铺在同一层，名字加后缀区分，比如 `repo-a-task1`、`worker-task1`。有一天 worker 在 A 任务的分支上本地编译失败了，worker 自己的代码看不出问题。
+原来的目录平铺在一起，靠 `repo-a-task1`、`worker-task1` 这样的后缀区分。站在 worker 的位置把依赖路径展开，`worker-task1/../sdk` 和 `worker-task2/../sdk` 最后落到同一个目录。改了工作树的名字，构建脚本里的相对路径却没跟着变。
 
-**根因**：平铺时，`worker-task1/../sdk` 指向的是 SDK 的主检出，而不是 A 任务的 SDK 分支。那份主检出当时被另一个会话切到了 B 任务的分支上。所有平铺的 worktree 共用这一份 SDK，谁切一下分支，别的任务的构建就跟着变。更糟的情况是有人在这时跑了 `go mod vendor`：vendor 目录会按当时那份 SDK 重新生成，别的任务刚加的客户端代码就被悄悄换掉。那段时间我得记着一条规矩「构建前先看一眼 SDK 停在哪个分支」，这种靠记性的规矩迟早会漏。
+切错分支会直接编译失败。更难发现的是恰好有人重跑了 `go mod vendor`，把另一任务的客户端代码写进当前副本。即使后来 SDK 切回去，生成的文件也不会跟着复原。
 
 **修复**：目录按任务分，任务目录里的仓库名和原仓库一模一样，不加后缀：
 
 ![work/ 下 repo-a/ 是主检出，停在默认分支，旁边是 sdk/、worker/；wt/task-a/ 里放 task-a 的 repo-a、sdk、worker 分支；wt/task-b/ 里有 repo-a，这个任务不改 SDK，sdk 软链到主检出 ../../sdk](figures/worktree-multi-task-layout.svg)
 
-这样 `wt/task-a/repo-a/../sdk` 自然就是 `wt/task-a/sdk`，相对路径的 replace 和 compose 里的 `../worker` 一行都不用改，各自指向本任务的副本。任务不改某个仓库时，软链到主检出即可，前提是主检出约定只停在默认分支。
+现在 `wt/task-a/repo-a/../sdk` 落在 `wt/task-a/sdk`，Compose 里的 `../worker` 也一样。图中的 B 任务曾用软链借主检出，这只适合能接受依赖跟着主检出变化的场合。要复现固定组合，就连只读依赖也按指定提交单独检出。
 
 这个约定带来一个副作用：每个任务目录里的仓库都叫 `repo-a`，而 Docker Compose 默认拿目录名当项目名（文档）。在 `wt/task-a/repo-a` 里 `docker compose up`，项目名和主检出那套开发栈相同，会把正在跑的那套替换掉。compose 文件里写死了 `container_name` 的话，用 `-p` 换项目名也没用，容器名照样撞。我的选择是同一时间只起一套栈，起之前看一眼 `docker compose ls`。
 
@@ -151,12 +151,12 @@ done
 分支 B：PLUGINS=alpha,beta,delta
 ```
 
-**根因**：三方合并只在「一侧等于基线」或「两侧相同」时自动接受。两侧对同一行做了不同修改，就是冲突，哪怕语义上只是各加一项（文档：git-merge 手册的三方合并说明）。
+上面两份分支改了同一行，结果又不一样，Git 没法从文本判断 gamma 和 delta 是否都要保留。先确认两个注册项能否各自生效，再挑合并方式。
 
 **修复**：看两条分支的依赖关系选做法。
 
-- B 以 A 为前提：把 A 合进 B，冲突处取并集。之后主干先合 A 再合 B，第二次合并没有差异。
-- 两条独立、哪条先合都有可能：在 A 和 B 上都把那一行改成同一份并集，连顺序、空格都一致，各自提交。三方合并看到两侧相同，就直接接受。
+- B 以 A 为前提，可以先把 A 合进 B，冲突处取并集。之后主干先合 A 再合 B，仍要检查 B 新增的部分。
+- 两边独立，而且各自都能安全注册全部条目时，可以把这一行写成相同的并集，连顺序、空格都一致。如果注册项依赖另一条分支尚未落地的代码，就等整合时再合并列表。
 
 ```text
 A 和 B 都改成：PLUGINS=alpha,beta,gamma,delta
@@ -171,7 +171,7 @@ for pair in "feature/a feature/b" "origin/main feature/a" "origin/main feature/b
 done
 ```
 
-这段是 zsh 写法，`${=pair}` 让变量按空格拆成两个参数；bash 里直接写 `$pair`。为什么 zsh 要这样写，见 [zsh 和 bash 3.2 的七个展开坑](/blog/tooling/zsh-expansion-gotchas/)。
+这段是 zsh 写法，`${=pair}` 让变量按空格拆成两个参数；bash 里直接写 `$pair`。为什么 zsh 要这样写，见[zsh 和 bash 3.2 的七个展开坑](/blog/tooling/zsh-expansion-gotchas/)。
 
 反过来也有坑，而且更隐蔽。一次把主干合进功能分支，两边各自往同一个列表里加了一项，也都把测试里钉死的条目数从 34 改成 35。冲突只出在那一行上方的注释里；数字那一行两边相同，git 直接取了 35，没有任何冲突标记。正确值是 36。
 
@@ -183,23 +183,24 @@ done
 
 有些仓库不适合开 worktree，比如一个所有会话共用的笔记仓库，保存脚本固定执行 `git add -A`。一次整理要提交一百四十多个文件，其中一个文件里有另一个窗口刚写、还没提交的一段内容，而助手批量改链接也正好动了这个文件的一行。直接跑保存脚本，对方那段就会以这个窗口的提交说明进库。
 
-stash 和 checkout 都不行，对方可能正在写这个文件。做法是绕开工作区，直接往暂存区放一个「只含本窗口改动」的版本：
+不去动另一个窗口正在写的工作区。先约好这次由谁操作共享暂存区，确认里面没有别人的待提交内容。再从 HEAD 取一个副本，只在副本上重放自己的改动。下面用 Bash 演示这一个普通文件，其他文件按核过的路径逐个加入。
 
 ```bash
-F=notes/shared.md
-TMP_F="${TMPDIR}/mine.md"
-
-# 取 HEAD 版本，只在它上面做自己的改动（比如对它重跑同一个改链接脚本）
-git show "HEAD:${F}" > "${TMP_F}"
-
-# 写成 blob，放进暂存区，工作区不动
-blob=$(git hash-object -w "${TMP_F}")
-git add -A -- . ":(exclude)${F}"
-git update-index --cacheinfo "100644,${blob},${F}"
+(
+  set -eu
+  git diff --cached --quiet || { echo "暂存区已有内容，停下核对"; exit 1; }
+  F=notes/shared.md
+  TMP_F=$(mktemp)
+  trap 'rm -f "$TMP_F"' EXIT
+  git show "HEAD:$F" > "$TMP_F"
+  "${EDITOR:-vi}" "$TMP_F"  # 只重做本窗口那一行
+  blob=$(git hash-object -w "$TMP_F")
+  git update-index --cacheinfo "100644,$blob,$F"
 
 # 暂存区里只应看到自己的改动；工作区里只应剩对方那段
-git diff --cached -- "${F}"
-git diff -- "${F}"
+  git diff --cached -- "$F"
+  git diff -- "$F"
+)
 ```
 
 助手核对时还踩了一个小坑：它习惯用 `grep '^[-+][^-+]'` 过滤掉 diff 的文件头，可 Markdown 列表行删掉时是 `-- [`、加上时是 `+- [`，正好被一起滤掉，看起来像什么都没暂存。直接看完整的 diff 更可靠。
@@ -259,10 +260,6 @@ done
 
 ## 收尾
 
-1. **隔离的单位是任务** —— 依赖仓库也要按任务各有一份，否则相对路径的 replace 会把所有任务接到同一份检出上。
-2. **起点显式写，路径写绝对** —— 默认起点是当前 HEAD，相对路径按 `-C` 解释，当前目录还会被工具重置。
-3. **修复落在源头** —— vendor 和缓存里改的东西不属于任何仓库，跑通了也不算数。
-4. **多仓审视按依赖清单** —— 本地 replace 会让只改了一侧的跨仓接口照常编译通过。
-5. **两侧相同就接受，是把双刃剑** —— 并集靠它免冲突，累加的计数也因为它少加一次。
+下次开第二个任务时，先从两个 worker 目录分别解析一次 `../sdk`，看实际路径和提交号。路径一样，就先问清楚这两个任务能不能接受一起变化。等到构建失败再查，可能已经有人用另一版依赖生成过文件了。
 
-这些规则单看都很朴素，难在并行时没有人替你记。我现在开任务的第一步就是建好任务目录、核一遍归属，再开始写代码。分支推上去以后，状态要问远端，见[推送和 PR 状态只问远端](/blog/git-collab/push-status-ask-remote/)。
+合并时还要把那行 34、35、36 的计数再算一遍。任务隔开以后，最后交付的仍是两边合起来的结果。推送状态怎么核，见[推送和 PR 状态](/blog/git-collab/push-status-ask-remote/)。

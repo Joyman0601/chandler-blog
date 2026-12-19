@@ -1,15 +1,15 @@
 ---
-title: "从零接手一个微服务业务模块：一个新人的踩坑实录"
-description: "在一套 RuoYi-Cloud-Plus 微服务后端里，从环境搭建到独立交付一个业务模块的完整过程。重点不是最终代码，而是一路上踩过的坑、怎么定位、怎么解决，以及背后的原理。这是系列总览。"
+title: "第一次接手 RuoYi 微服务模块，从起不来到交给别人联调"
+description: "从 Unknown database 到测试环境找不到 Dubbo 方法，记录我怎样把一个新模块接进已有系统。八篇可按故障跳读。"
 pubDate: 2026-06-10
 tags: ["RuoYi", "微服务", "Spring Cloud", "Dubbo", "系列导读"]
 series: "ruoyi-newbie"
 seriesLabel: "微服务新人踩坑实录"
 ---
 
-> 本系列记录我作为新人，在一套 **RuoYi-Cloud-Plus** 微服务后端中，从环境搭建到独立交付一个业务模块的完整过程。重点不是「最终代码长什么样」，而是**一路上踩过的坑、怎么定位、怎么解决，以及背后的原理**。本篇是系列总览。
+> 在自己的电脑上，搜负责人姓名能找到区域。到了测试环境，同样的操作却报「找不到方法」。我把调用方发过去了，实现那个方法的服务还停在旧版本。
 
-## 关于业务的脱敏说明
+## 这八篇共用一套业务名字
 
 为避免暴露具体业务，本系列把真实业务统一抽象为：
 
@@ -32,23 +32,21 @@ seriesLabel: "微服务新人踩坑实录"
 - 我的角色：在已有微服务集群里，**新增并独立交付一个业务模块**，同时和「带教」(资深同事) 联合开发、共用一套远程数据。
 - 我的起点：对 RuoYi 全家桶、Dubbo、Nacos 配置中心都不熟。
 
-## 阅读顺序
+## 先按问题选一篇
 
-| 篇 | 标题 | 你会学到 |
+| 篇 | 我当时卡在哪儿 | 文里能找到什么 |
 |---|---|---|
-| 01 | [架构全景与项目背景](/blog/ruoyi-newbie/01-architecture/) | 微服务模块怎么切分、一个请求怎么流过网关到业务模块 |
-| 02 | [环境搭建踩坑实录](/blog/ruoyi-newbie/02-environment-setup/) | 数据库初始化、Nacos 命名空间/字符集、启动顺序、鉴权调试 |
-| 03 | [联合开发与远程环境](/blog/ruoyi-newbie/03-remote-collaboration/) | 配置中心与业务库分离、多环境、Dubbo provider/consumer 部署约束 |
-| 04 | [代码分层与实现模式](/blog/ruoyi-newbie/04-code-patterns/) | DDD 分层、避免 N+1、全量覆盖、租户唯一校验、翻译注解 |
-| 05 | [字典枚举与 Excel 导入导出的坑](/blog/ruoyi-newbie/05-dict-and-excel/) | 字典两套机制、`char(1)` 约定、导入反解析、强类型炸批 |
+| 01 | [新模块的请求从哪儿进来？](/blog/ruoyi-newbie/01-architecture/) | 入口、契约和实现的分工 |
+| 02 | [找不到库、拿不到配置，还是路由没到？](/blog/ruoyi-newbie/02-environment-setup/) | 数据库、Nacos、启动顺序和响应来源 |
+| 03 | [测试环境怎么会少一个方法？](/blog/ruoyi-newbie/03-remote-collaboration/) | 本地配置、共享数据和 Dubbo 两端版本 |
+| 04 | [列表一对多，按什么分页？](/blog/ruoyi-newbie/04-code-patterns/) | 主表分页、批量回填与租户内重名判断 |
+| 05 | [原样导回 Excel 为什么会丢值？](/blog/ruoyi-newbie/05-dict-and-excel/) | 标签与编码的来回转换、坏行如何单独处理 |
 | 06 | [雪花 ID 在前端精度丢失](/blog/ruoyi-newbie/06-snowflake-id-precision/) | 19 位 ID 超过 JS 安全整数，列表有数据但详情查不到 |
 | 07 | [同步主分支后的连锁故障](/blog/ruoyi-newbie/07-dependency-avalanche/) | profile 污染、`-am`、classpath 过长、端口前缀、前端代理 |
 | 08 | [协作规范与经验总结](/blog/ruoyi-newbie/08-collaboration-and-summary/) | 接口文档口径、权限串、和带教协作、整体复盘 |
 
-## 这个系列适合谁
+## 如果明天就要接手一个模块
 
-- 第一次接触 RuoYi-Cloud-Plus / Spring Cloud Alibaba 全家桶，想少走弯路的人；
-- 想知道「微服务里一个新模块要怎么并进去、怎么联调、怎么部署」的人；
-- 喜欢看**真实报错 + 排查思路**而不是「Hello World 跑通了」的人。
+我会先选一个已经能用的列表页，照第 1 篇画出它从浏览器到数据库的路径，再按第 2、3 篇把自己的环境接进去。等能查出第一行数据，回头看第 4 篇里的分页和关联关系，就知道那些类为什么要分开。
 
-每一篇都尽量遵循同一个结构：**现象 → 排查 → 根因 → 解决 → 沉淀的经验**。
+如果你已经能跑起来，只是遇到一个说不通的现象，可以直接从第 6 篇开始。列表里那串 19 位 ID，去详情页的路上只变了几个数字。

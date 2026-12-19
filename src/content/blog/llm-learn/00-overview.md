@@ -1,68 +1,42 @@
 ---
-title: "大模型应用岗学习路线：从基础直觉到工程落地"
-description: "一条围绕「企业知识库 RAG 系统」的大模型应用学习路线：从 Transformer 直觉、RAG 检索与评估，到 Agent、进阶检索、微调部署与工程生态。检索、评估、Agent、可观测性落到了项目里。"
+title: "从 Java 后端学大模型应用，先做一个能查证的问答系统"
+description: "以企业知识库为例，按检索、评估、工具调用和上线排查串起七篇学习笔记。每一步都标明哪些有实测数据，哪些只做了代码实现或概念梳理。"
 pubDate: 2026-06-01
 tags: ["AI", "LLM", "RAG", "Agent", "学习路线"]
 series: "llm-learn"
 seriesLabel: "大模型应用岗学习"
 ---
 
-> 系列开篇。这是一条面向「大模型应用」方向的系统学习路线——不碰模型训练算法，而是站在后端工程的角度，把 LLM、RAG、Agent 落地到真实业务系统里。整条路线围绕一个贯穿始终的项目展开：一个企业知识库 RAG 系统，学到的东西尽量拿它来改造，能量化的就用数据说话，而不是堆砌名词。
+> 系列导读。拿一个有标准答案的问题跑完一轮问答。答错了，你能查出是资料没找到、模型没用好，还是工具执行失败吗？
 
-## 为什么要有一条主线项目
+## 先挑一道能检查答案的题
 
-大模型应用的知识点很容易学成「名词收集」：混合检索、重排、RAGAS、ReAct、LoRA、vLLM……每个都能说两句，但拼不成一个能落地的系统，也讲不清它们之间的取舍。
+比如「病假需要提交什么材料？」先找到制度原文，划出答案必须提到的几项材料。再把同一个问题交给系统，看它找到了哪份文件、具体选了哪几段、最后又漏了什么。
 
-这条路线刻意反过来：**先有一个能跑的 RAG 系统，再用每个新知识点去改造它**。这样带来两个好处：
-
-- 技术点尽量对应一次真实的代码改动，能量化的再配一组对比数据，知道它「有没有用、什么时候有用」。
-- 学到的不是孤立概念，而是「在这个系统里，这一层解决什么问题、代价是什么」。
+这是学检索增强生成（RAG）的一条短路线。每次只改一个环节，拿原题回来再问一遍。
 
 主线项目是一个基于 Java + Spring Boot 的企业知识库问答系统：文档上传、chunk 切分、embedding、向量检索、RAG 问答、Tool Calling、受控 Agent Loop。项目本身的复盘见 [企业知识库 RAG + Agent 助手项目复盘](/blog/rag-agent-backend/)。
 
-实话说，不是每个阶段都做到了「改造 + 数据」。检索、评估、Query 改写有对比数据；Agent、可观测性有代码改动、没有对比数据；基础直觉、微调与本地部署两块是概念梳理，没有在项目里动刀。下面每个阶段都标了对应的实战篇，没有的也写明了。
+## 七篇笔记，三种读法
 
-## 学习路线分阶段
-
-整条路线按「先打地基、再主攻招牌、最后扩张区分度」的顺序排列：
-
-| 阶段 | 主题 | 定位 |
+| 你想解决的问题 | 从哪篇开始 | 证据到哪一步 |
 |---|---|---|
-| Phase 0 | [大模型基础直觉](/blog/llm-learn/01-llm-fundamentals/) | 地基，能讲清直觉而非推公式 |
-| Phase 1 | [RAG 检索质量（Hybrid + Rerank）](/blog/llm-learn/02-rag-retrieval-quality/) | 招牌，重中之重 |
-| Phase 2 | [RAG 评估体系（RAGAS）](/blog/llm-learn/03-rag-evaluation-ragas/) | 给优化提供量化结论 |
-| Phase 3 | [Prompt 工程与 Agent 原理](/blog/llm-learn/04-prompt-agent-react/) | 讲清 ReAct 与 Tool Calling 底层 |
-| Phase 4 | [进阶 RAG 范式](/blog/llm-learn/05-advanced-rag-patterns/) | 了解概念、知道解决什么问题 |
-| Phase 5 | [微调与本地部署](/blog/llm-learn/06-finetune-and-deployment/) | 跳出「只会调 API」 |
-| Phase 6 | [工程化与生态](/blog/llm-learn/07-engineering-ecosystem/) | 呼应后端可观测性经验 |
+| 模型能看到什么，为什么会编答案 | [注意力、采样与上下文](/blog/llm-learn/01-llm-fundamentals/) | 概念梳理 |
+| 明明有这份文档，怎么找不着 | [混合检索和重排](/blog/llm-learn/02-rag-retrieval-quality/) | 有检索实现和算例 |
+| 三套方案全都命中，真没差别吗 | [重新读第一次评估](/blog/llm-learn/03-rag-evaluation-ragas/) | 有前后两轮数据，口径变过 |
+| 模型提议调工具，谁真正执行 | [受控的 Agent 循环](/blog/llm-learn/04-prompt-agent-react/) | 有代码和最小示例 |
+| 先改写问题能找得更准吗 | [改写问题的得与失](/blog/llm-learn/05-advanced-rag-patterns/) | 改写有实测，其他方法讲思路 |
+| 要更新资料，还是改变回答方式 | [微调与本地部署](/blog/llm-learn/06-finetune-and-deployment/) | 概念梳理，未在项目里训练 |
+| 一次问答很慢，时间花在哪 | [框架选择和链路追踪](/blog/llm-learn/07-engineering-ecosystem/) | 有接入记录，未做性能对照 |
 
-### Phase 0 · 大模型基础直觉
+第一次接触模型可以顺着读。已经做过问答，先把第 2、3、5 篇放在一起看，比较同一批题怎样判命中。准备把项目交给别人试用，建议先看第 4、7 篇，再看[录屏彩排的错误记录](/blog/rag-demo-rehearsal-bugs/)。
 
-Transformer 为什么能做大、Attention 的 QKV 到底在算什么、temperature/top-p 怎么影响输出、token 与上下文窗口、幻觉的成因与缓解全景。这一层不要求会推导，但要能脱稿讲清「为什么」。没有单独的实战篇；token 计费和 KV Cache 复用的实测见 [给 RAG Agent 接 Prompt Caching](/blog/rag-prompt-caching/)。
+### 想看实现，从这里切入
 
-### Phase 1 · RAG 检索质量
-
-把「纯向量检索」升级为**混合检索（BM25 + 向量，RRF 融合）+ Cross-Encoder 重排**。核心是理解「召回」和「精排」两段式，以及为什么纯向量在编号、专名、缩写上会翻车。实战篇：[把内存里的向量库换成 pgvector](/blog/rag-pgvector-migration/)、[可插拔分块、独立父块、Contextual Retrieval](/blog/rag-chunking-parent-contextual/)。
-
-### Phase 2 · RAG 评估体系
-
-没有评估的 RAG 就是玄学。用 RAGAS 的四个指标（faithfulness / answer relevancy / context precision / context recall）给 Phase 1 的几种方案打分，得出「哪一层优化真正有用」的量化结论。实战篇：[给 RAG 搭一套评估](/blog/rag-evaluation/)。
-
-### Phase 3 · Prompt 工程与 Agent 原理
-
-CoT 为什么能提升推理、ReAct 范式（Thought → Action → Observation）如何用外部事实治幻觉、Tool Calling 的底层机制，以及一个受控 Agent Loop 需要哪些工程护栏。实战篇：[企业知识库 RAG + Agent 助手项目复盘](/blog/rag-agent-backend/)、[录屏前的彩排](/blog/rag-demo-rehearsal-bugs/)。
-
-### Phase 4 · 进阶 RAG 范式
-
-Query 改写、Multi-Query、HyDE、父子检索、上下文压缩、Self-RAG、GraphRAG——把它们组织成一个「检索侧 / Query 侧 / 文档与生成侧」的三层优化框架。实战篇：[多轮会话 RAG](/blog/rag-conversational/)、[多模态 RAG 踩坑](/blog/rag-multimodal/)。
-
-### Phase 5 · 微调与本地部署
-
-微调谱系（预训练 → SFT → RLHF/DPO）、LoRA/QLoRA 为什么能省显存、量化（INT8/INT4/GPTQ/AWQ）、vLLM 的 PagedAttention 与 Ollama 本地部署，以及「什么时候该微调、什么时候该用 RAG」。这一阶段没有对应的实战篇，项目里没有做微调。
-
-### Phase 6 · 工程化与生态
-
-LangChain/LlamaIndex 解决了什么、为什么有时主动选择不用、MCP 协议的意义，以及用 Langfuse 给 RAG 链路接入可观测性，和后端的链路追踪经验直接对应。实战篇：[自建 Langfuse 反代到公网](/blog/rag-langfuse-selfhost/)、[把 usage 用量从内存搬进 PostgreSQL](/blog/rag-usage-persistence/)、[把 RAG 项目部署上云的那天](/blog/rag-deploy-compose-pitfalls/)、[演示环境的三层加固](/blog/rag-demo-hardening/)。
+- 文档怎么存、怎么找，读 [pgvector 迁移](/blog/rag-pgvector-migration/)和[分块回填](/blog/rag-chunking-parent-contextual/)。检查是否改得更好，看[评估结果](/blog/rag-evaluation/)。
+- 输入换成代词或图片，看[多轮追问](/blog/rag-conversational/)和[红蓝图片对照](/blog/rag-multimodal/)。
+- 想核对费用，从[提示词缓存](/blog/rag-prompt-caching/)到[用量持久化](/blog/rag-usage-persistence/)，再按请求查 [Langfuse](/blog/rag-langfuse-selfhost/)。
+- 准备部署，先看 [Compose 上云](/blog/rag-deploy-compose-pitfalls/)，再看[演示环境的限制](/blog/rag-demo-hardening/)。
 
 ## 后端视角：模型是一个外部服务
 
@@ -74,10 +48,6 @@ LangChain/LlamaIndex 解决了什么、为什么有时主动选择不用、MCP �
 
 Tool Calling 和 Agent 的后端检查清单在 [Prompt 工程与 Agent 原理](/blog/llm-learn/04-prompt-agent-react/) 里。
 
-## 三条贯穿全程的原则
+## 怎么知道自己学到了哪一步
 
-1. **不脱离项目空学**：知识点尽量落到主线项目的一次改造上，落不了的写明。
-2. **有量化才有结论**：优化前后要有对比数据，避免盲目堆技术。第一次评估的结论后来被推翻，见 [RAG 评估体系](/blog/llm-learn/03-rag-evaluation-ragas/) 的更正，可复现也是量化的一部分。
-3. **每阶段输出一篇**：输出倒逼输入——这个系列本身就是路线的产物。
-
-后面每一篇对应一个 Phase，按顺序展开。
+还是用开头的病假问题。把一条回答交给另一个人，他能不能点回原文，核对材料有没有漏，知道哪个步骤花了最多时间？如果只能看到一段流畅的回答，就从还缺的那份记录开始补。

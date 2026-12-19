@@ -1,15 +1,15 @@
 ---
-title: "API 网关与统一鉴权：把横切关注点提到入口"
-description: "服务拆开后，鉴权/路由/跨域这些横切逻辑难道每个服务都写一遍？用 Spring Cloud Gateway 立一个统一入口，并讲清 WebFlux 响应式编程不能引 servlet 的坑。"
+title: "网关已经放行，为什么 greeting 还会报 400？"
+description: "沿 Spring Cloud Gateway 的一条路径看过滤器、路由和后端映射。一个问候接口，最后竟然在做字符串转 Long。"
 pubDate: 2025-12-27
 tags: ["微服务", "API 网关", "Spring Cloud Gateway", "WebFlux"]
 series: "ms-learn"
 seriesLabel: "从单体到微服务"
 ---
 
-> 系列第 2 篇。服务能互相找到了，但外部请求还是直接打到每个服务上。鉴权、路由、跨域、日志这些**横切关注点**，总不能每个服务复制一遍。本篇用 Spring Cloud Gateway 立一个统一入口。
+> 系列第 2 篇。请求顺利穿过网关，却在后端把 greeting 当成了用户编号。排查 400 时，最后接住请求的那个方法最值得看。
 
-## 拆开单体后，鉴权要写几遍？
+## 从 8888 端口往后跟
 
 单体应用只有一个入口，鉴权、跨域、日志这些拦截器配一次就管全局。
 
@@ -50,11 +50,11 @@ spring:
 - `uri: lb://ms-user` 里的 `lb://` 表示**经 Nacos 负载均衡**转发到该服务。又一次印证了[上一篇](/blog/ms-learn/01-nacos-discovery-config/)的「服务靠名字寻址」——网关也不写 IP，只写服务名。
 - `predicates: Path=/user/**` 是**断言**，决定哪些路径走这条路由。后端接口本来就是 `/user`、`/order` 前缀，所以不需要 `StripPrefix` 去剥路径。
 
-## 统一鉴权：在入口处短路，不进内网
+## 用一个只检查请求头的过滤器看执行顺序
 
 网关的第二职责是把鉴权这个横切关注点收到入口。这里先用一个「假鉴权」过滤器演示机制（真正的 token 校验留到[第 4 篇 Sa-Token](/blog/ms-learn/04-distributed-session/)）：实现 `GlobalFilter + Ordered`，白名单放行，其余无 `Authorization` 头的请求直接 401。
 
-这里有个关键认知——**鉴权失败要在网关短路返回，不让请求进内网**。`getOrder()` 数值越小越先执行，所以鉴权过滤器设一个很靠前的 order（比如 -100），让它在路由之前就拦下非法请求。
+演示的重点是能不能在转发前结束这次请求。`getOrder()` 越小越早执行，这里给过滤器一个靠前的 order。
 
 下面是这个假鉴权过滤器的最小写法（补充示例，import 省略）。它只看请求有没有带 `Authorization` 头，不校验 token 内容；短路的方式是直接写响应、不再调用 `chain.filter`：
 
@@ -113,15 +113,15 @@ public class FakeAuthFilter implements GlobalFilter, Ordered {
 2. **白名单无 token 放行**：`/user/greeting` 不带 token 也能访问。
 3. **受保护接口无 token**：`/user/1` 不带 token → 网关直接返回自定义的 `401 {"code":401,"msg":"missing token, blocked by gateway"}`，请求根本没进到 ms-user。
 
-第 3 个场景最能体现网关的价值：**非法请求在入口就被短路，内网服务完全不用操心鉴权。**
+第 3 个场景只验证了缺少请求头时请求会停在哪儿。验证身份还要看实际会话，能否读某一笔订单则要由了解这笔订单归属的服务判断。
 
-## 踩坑：白名单路径必须和后端真实路由严格对齐
+## 白名单匹配成功，后端却挑错了方法
 
 这个坑在[第 1 篇](/blog/ms-learn/01-nacos-discovery-config/)的配置中心一节露过面，这里是它的「案发现场」。系列里只在这里讲完整。
 
 最初 greeting 接口在 `/greeting`，但网关白名单写的是 `/user/greeting`。访问 `8888/user/greeting` 时，网关这一侧一切正常：白名单放行，`Path=/user/**` 这条路由把请求原样转给 ms-user。问题出在后端：ms-user 上没有 `/user/greeting` 这个接口，请求落到了它的 `/user/{id}` 接口映射上，Spring MVC 把 `greeting` 这个字符串当成 `{id}`（Long 类型）去转换 → 失败 → 400。
 
-> 教训：**网关白名单/路由的路径，必须和后端真实接口路径严格对齐。** 一旦对不上，请求可能被后端错误地匹配到别的接口，产生莫名其妙的报错。后来把接口挪到 `/user/greeting` 才修正：后端同时有 `/user/greeting` 和 `/user/{id}` 时，Spring MVC 优先匹配写死的路径。
+我把后端问候接口挪到 `/user/greeting`。这时它和 `/user/{id}` 同时存在，Spring MVC 优先匹配固定路径。这里网关保留原路径。如果项目用了去前缀或路径重写，就要按改写后的值去找 Controller。
 
 ## 网关的代价：单点入口必须高可用
 
@@ -139,4 +139,4 @@ public class FakeAuthFilter implements GlobalFilter, Ordered {
 | 网关编程模型 | WebFlux 响应式（本文用的版本） | **不能引 servlet web starter**，过滤器返回 Mono；要 Servlet 写法另有 Gateway Server MVC |
 | 新增的风险 | —— | 网关是单点入口，必须高可用 |
 
-入口立起来了，鉴权也收口了。但有个问题留着没解决：网关说「校验 token」，可 token 是 ms-user 签发的、由网关来验——**两个独立进程怎么共享同一个登录态？** 这正是第 4 篇分布式会话要解决的。不过在那之前，[第 3 篇](/blog/ms-learn/03-feign-vs-dubbo/)先把「服务间到底怎么通信」讲透：除了 RestTemplate，还有 Feign 和 Dubbo 两种姿势。
+这一篇只查了头是否存在。想看网关怎样识别一次登录，可以跳到[第 4 篇](/blog/ms-learn/04-distributed-session/)。顺着下单请求往里走，则是[第 3 篇的那次远程查用户](/blog/ms-learn/03-feign-vs-dubbo/)。

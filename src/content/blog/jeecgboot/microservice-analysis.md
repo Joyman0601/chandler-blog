@@ -1,17 +1,17 @@
 ---
-title: "JeecgBoot 微服务实现深度解析"
-description: "逐层读 JeecgBoot 3.9.2 源码：同一套代码怎么跑单体和微服务两种模式、网关怎么路由和透传 Token、JWT 加 Redis 的认证链路怎么走，以及这套设计换来了什么、代价是什么。"
+title: "JeecgBoot 3.9.2 源码笔记，同一个接口如何从本地调用走到 Feign"
+description: "顺着 ISysBaseAPI 看单体和微服务两种装配，再跟一次请求穿过 Gateway、Shiro 和下游服务，最后看失败时那个 null 交给了谁。"
 pubDate: 2026-03-17
 tags: ["JeecgBoot", "微服务", "Spring Cloud", "认证"]
 series: "jeecgboot"
 seriesLabel: "JeecgBoot 项目"
 ---
 
-> 本文整理自对 JeecgBoot 3.9.2 源码的逐层阅读，涵盖微服务架构设计、认证链路全流程、以及关键设计取舍的分析。
+> 读这套代码时，我选了一个很小的入口。业务层按用户名查人，哪一行决定它调用本机实现，还是要跨网络去找另一个服务？
 
 ## 一、核心设计：同一套业务代码，两种运行模式
 
-JeecgBoot 微服务最精妙的地方不是用了哪些框架，而是一个工程上的设计决策：**业务代码对「我在单体里跑还是微服务里跑」完全无感知**。
+只看业务方法，很难一眼看出两种部署模式的区别。我把接口的调用方和实现方放在一起，再顺着 Spring 最终注入的对象往下读。
 
 实现方式是**接口 + 两套实现**，核心接口是 `ISysBaseAPI`。
 
@@ -80,11 +80,11 @@ public interface ISysBaseAPI extends CommonAPI {
 | Gateway | 无 | `jeecg-cloud-gateway`（端口 9999） |
 | 服务注册 | 无 | Nacos（端口 8848） |
 
-## 三、Gateway 的两大核心职责
+## 三、请求先到 Gateway，路径和请求头各怎么变
 
 ### 3.1 动态路由
 
-路由配置不是写死在 YAML 里的，由 `DynamicRouteLoader` 运行时加载，支持热更新：
+`DynamicRouteLoader` 可以从不同位置取得路由。先看 `dataType`，再决定是去找静态文件，还是追配置变更。
 
 | `dataType` | 路由从哪来 |
 |---|---|
@@ -214,7 +214,7 @@ requestTemplate.header("X-Access-Token", token);
 
 ## 五、Feign 熔断兜底（Fallback）
 
-cloud-api 的每个 Feign 接口都有对应的 `SysBaseAPIFallback`，下游不可用时：
+以 `SysBaseAPIFallback` 为例。配置启用且调用进入 fallback 时，要继续看调用方如何解释返回值。
 
 - `void` 方法：打印错误日志，静默失败
 - 有返回值方法：返回 `null` 或空集合
@@ -229,18 +229,18 @@ public LoginUser getUserByName(String username) {
 
 ## 六、设计取舍分析
 
-### 6.1 「把刷新推到服务端」的本质
+### 6.1 谁发现凭据需要刷新
 
-传统 OAuth2 双 token 模式下，token 刷新是**客户端主动发起的额外 HTTP 请求**。本项目把它变成了**服务端每次请求附带的一次 Redis 写操作**。
+拿客户端使用刷新令牌的流程来对照。两种方案里，客户端需要知道的事情不一样，服务端对存储的依赖也不同。
 
 | 方案 | 刷新触发者 | 用户感知 | 额外开销 |
 |---|---|---|---|
 | OAuth2 双 token | 客户端，access_token 过期后主动换 | 偶尔出现 401，需重试 | 额外 HTTP 往返 |
-| 本项目 | 服务端，每次正常请求内附带 | 完全无感知 | 每次请求多一次 Redis 读写 |
+| 本项目 | 服务端处理请求时查会话 | 仍使用原来的凭据 | 读取 Redis，续期时还需更新 |
 
 ### 6.2 Redis 成为关键基础设施
 
-这套方案实质上让 JWT 变成了**有状态**的认证。Redis 不再是可选缓存，而是认证链路的必要环节：Redis 挂了，所有认证请求都会因找不到 cacheToken 而被拒绝。
+这里仍然有共享状态。验证逻辑要从 Redis 读取会话信息，读不到时，仅靠客户端交过来的内容无法走完图里的正常流程。
 
 代码中有一处注释揭示了这个取舍（`TokenUtils.java:170`）：
 
@@ -258,7 +258,7 @@ if (redisUtil.hasKey(loginUserKey)) {
 ### 6.3 这样做换来了什么
 
 - **强制下线能力**：删 Redis key 立即踢人，纯无状态 JWT 做不到
-- **前端零负担**：不需要处理任何 token 过期逻辑
+- **客户端少做一步**。正常续期交给服务端，会话失效时客户端仍要处理重新登录
 - **代价**：每次请求多一次 Redis 读，以及 Redis 成为单点依赖
 - **副作用：改密码不踢人**：旧 cacheToken 验签失败后会用新密码重签，旧会话继续有效。3.9.2 的两个改密码接口（`SysUserServiceImpl.resetPassword`、`changePassword`）只清了用户信息缓存，没有删 `prefix_user_token:*`。要「改密码即下线」，得在改密码时自己删掉该用户的 token key
 
@@ -291,4 +291,8 @@ jeecg-demo 用 Feign 调 jeecg-system
 → 下游 JwtFilter 照常验证
 ```
 
-> **核心结论**：验证逻辑始终在各业务服务自己的 Shiro 里，Gateway 只负责路由和裁路径，Token 靠 HTTP Header 在整条链路上自然流动。Redis 是所有服务共享的 token 存储，是微服务下认证能工作的基础。
+图里最值得停一下的是最后一跳。浏览器带来的请求头经过网关转发，业务服务再发起 Feign 请求时，却已经是在构造另一条 HTTP 请求。对应的拦截器负责把上下文接过去，下游仍会做自己的验证。
+
+再回到开头那次查人。业务方法仍然只看见 `ISysBaseAPI`，但远程调用失败也可能拿到 `null`。读到这里，我还会沿调用方再追一层，看它能不能区分「用户不存在」和「这次没查到结果」。
+
+[另一篇源码笔记](/blog/jeecgboot/multitenancy-lowcode/)接着看，通过认证后，租户信息怎样影响实际查询。

@@ -1,13 +1,13 @@
 ---
-title: "开发环境实用技巧合集：Maven Profile / Docker / WSL / 终端输出重叠"
-description: "汇总 Maven 多 Profile、查看已停止容器、WSL 访问 Windows 文件、终端流式输出重叠等几个高频小问题及其原理。"
+title: "开发环境排查四则，从 Maven 配置覆盖到终端叠字"
+description: "同一个 POM 激活两个 profile，谁的值生效？容器停了去哪找？WSL 怎样打开 Windows 文件？最后看一眼终端里没擦干净的旧字。"
 pubDate: 2026-03-06
 tags: ["Maven", "Docker", "WSL", "开发环境"]
 series: "dev-env"
 seriesLabel: "Windows 开发环境排错"
 ---
 
-> 本文汇总几个独立但高频的开发环境小问题及其原理。
+> 四个问题可以分开读。第一个最容易被命令行顺序误导，把 dev 和 local 的位置调换，最后读到的数据库地址可能完全没变。
 
 ## 一、Maven 同时勾选 dev 和 local 会有影响吗？
 
@@ -32,7 +32,7 @@ Maven Profile 是一套独立的构建配置块，常见的有 `dev`（开发）
 mvn clean package -Pdev,local
 ```
 
-Maven 会合并这些 profile 的配置。同名属性冲突时，**POM 里后声明的 profile 覆盖先声明的**，和 `-P` 后面写的顺序无关。Maven 官方文档「Profile Order」一节写明：同一个 POM 里多个 profile 同时激活时，后定义的优先，和 profile id、激活顺序都无关。
+上面的两个 profile 在同一个 POM 里。按 [Maven 的 Profile Order 规则](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)，同名属性取后定义的值。想亲眼确认，可以分别用 `-Pdev,local` 和 `-Plocal,dev` 运行 `mvn help:effective-pom`，在两份结果里找 `db.url`。
 
 | 情况 | 结果 |
 |------|------|
@@ -40,7 +40,7 @@ Maven 会合并这些 profile 的配置。同名属性冲突时，**POM 里后�
 | 两个 profile 设相同属性（如 `db.url`） | POM 里后声明的覆盖先声明的；上例中 `-Pdev,local` 和 `-Plocal,dev` 结果都是 `localdb` |
 | 不同依赖版本差异大 | 可能编译成功但运行异常 |
 
-**结论**：同时勾选不会报错，但可能造成配置互相覆盖。**建议每次只启用一个 profile**。Spring Boot 项目通常无需多 profile 同时打包，运行时指定即可：
+构建要不要同时启用两组配置，取决于它们是不是有意组合使用。如果我只是想让已经打好的 Spring Boot 包在开发环境运行，我会单独指定 Spring 的运行时 profile。
 
 ```bash
 java -jar app.jar --spring.profiles.active=dev
@@ -48,9 +48,9 @@ java -jar app.jar --spring.profiles.active=dev
 
 ---
 
-## 二、查看 Docker 已停止的容器
+## 二、昨天的容器在 docker ps 里消失了
 
-`docker ps` 默认只显示运行中的容器，加 `-a` 显示全部：
+先别急着重新创建。`docker ps` 默认只列正在运行的容器，已经退出的实例要把范围放宽才能找到。
 
 ```bash
 # 所有容器（运行 + 停止）
@@ -59,20 +59,18 @@ docker ps -a
 # 只看已停止（Exited）的
 docker ps -a --filter status=exited
 
-# 查看退出原因/状态码
-docker inspect <容器ID> | grep -A 3 Status
-
-# 清理所有已停止的容器
-docker container prune
+# 把 my-app 换成上一条命令列出的容器名
+docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' my-app
+docker logs --tail 50 my-app
 ```
 
-STATUS 列：`Up ...` = 运行中，`Exited (...) ... ago` = 已停止。
+找到 `Exited`，说明容器还在，先看退出码和最后几行日志。连 `-a` 都找不到时，再核对当前连接的 Docker 环境，以及启动时有没有指定退出后自动删除。
 
 ---
 
 ## 三、WSL 中访问 Windows 本地文件
 
-WSL 与 Windows 文件系统互通。Windows 盘符挂载在 `/mnt/<盘符>`：
+默认挂载下，我找 Windows 文件会先把盘符变成小写，再放到 `/mnt/` 后面。比如资源管理器里看到的 E 盘，在 WSL 里从 `/mnt/e` 找起。
 
 | Windows 路径 | WSL 路径 |
 |--------------|----------|
@@ -102,7 +100,7 @@ wslpath "C:\Users\你\Desktop"            # Windows → WSL: /mnt/c/Users/你/De
 
 现象：在管理员模式终端里看流式输出，输出行重叠、闪烁、覆盖错乱。管理员模式下代理表现也不一样，那是另一个问题，见 [Windows 代理之谜](/blog/dev-env/windows-proxy-mystery/)。
 
-**原因**：流式输出（streaming）会用 ANSI/VT100 控制码（如回车 `\r`、清行 `\x1b[K`）原地刷新当前行。传统控制台窗口（conhost）里，VT（Virtual Terminal）序列解析要由程序自己调用 `SetConsoleMode` 打开 `ENABLE_VIRTUAL_TERMINAL_PROCESSING`，或者在注册表里全局打开，和是不是管理员无关。程序和宿主窗口都没打开时，控制符没被正确理解，旧文本没被清除，新内容叠上去：
+有些命令行程序会先用回车 `\r` 把光标移回行首，再用 `\x1b[K` 清除行尾。新一帧比上一帧短时，只回行首、不清掉后面的字，旧字就留住了。下面是现象示意。
 
 ```text
 我
@@ -111,13 +109,6 @@ wslpath "C:\Users\你\Desktop"            # Windows → WSL: /mnt/c/Users/你/De
 我懂了我懂你...   ← 每次少清几位旧内容
 ```
 
-**解决方案**：
+我会先在 Windows Terminal 和原来的窗口里各跑一次相同命令，固定权限和窗口宽度。换宿主就恢复，优先看终端对控制序列的支持。两个窗口都叠字，再看程序是否只发了回车，以及长行换行后光标回到了哪一行。
 
-| 方法 | 说明 |
-|------|------|
-| 用 **Windows Terminal** | 完整支持 ANSI/VT，不会重叠（推荐） |
-| 用 **VS Code / IDEA 内置终端** | 同样支持流式刷新（实测可用） |
-| 用 **WSL / Linux bash** | 原生 VT 控制台 |
-| 必须用传统 CMD 时 | 开启注册表 VT 支持：<br>`reg add HKCU\Console /f /v VirtualTerminalLevel /t REG_DWORD /d 1` |
-
-**一句话**：行叠加、闪烁是因为当前控制台没有开 VT 序列解析，流式刷新的控制符没被渲染。管理员模式下更容易碰到，是因为从开始菜单或右键「以管理员身份运行」打开的 CMD / PowerShell，在默认终端没改成 Windows Terminal 的系统上（比如 Windows 10）落在传统 conhost 窗口里，而平时用的是 Windows Terminal 或 IDE 终端。日常调试流式输出请优先用 Windows Terminal / VS Code / IDEA 终端。
+VS Code 和 IDEA 的内置终端当时也能正常显示。这个对照比直接改全局控制台设置更容易还原，尤其是「以管理员身份运行」恰好还换了窗口的时候。

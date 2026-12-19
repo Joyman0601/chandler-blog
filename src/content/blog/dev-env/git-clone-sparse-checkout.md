@@ -1,13 +1,13 @@
 ---
-title: "Git 克隆大仓库失败与稀疏检出实战排错"
-description: "克隆 RuoYi-Vue-Plus 这类大仓库时碰到 early EOF、稀疏检出找不到模块、推送连不上本地代理三个问题：浅克隆和按需拉取先克隆下来，sparse-checkout 只检出要的模块，再清掉残留的 Git 代理。"
+title: "Git 克隆报 early EOF，检出后又少了几个模块"
+description: "一次拉取 RuoYi-Vue-Plus 的排查。浅克隆管历史，部分克隆管对象，稀疏检出管工作目录，最后再找出 Git 为什么要连本机 7890 端口。"
 pubDate: 2025-12-20
 tags: ["Git", "排查", "开发环境"]
 series: "dev-env"
 seriesLabel: "Windows 开发环境排错"
 ---
 
-> 本文整理自一次实际操作 RuoYi-Vue-Plus 仓库时遇到的克隆失败、稀疏检出与代理冲突问题。
+> 先分清命令停在哪一步。clone 没结束就断线，和 clone 成功但工作目录少了模块，要查的地方不同。
 
 ## 一、克隆大仓库时的 `early EOF` 错误
 
@@ -21,7 +21,7 @@ fatal: early EOF
 fatal: fetch-pack: invalid index-pack output
 ```
 
-**根因**：网络传输中途断开。在网络不稳定 + 仓库体积大时尤其常见。
+日志只能说明传输在预期结束前断掉了。大仓库让我先想到减少本次传输量，至于哪一段连接出了问题，`early EOF` 本身回答不了。
 
 ### 解决方案（按推荐顺序）
 
@@ -45,7 +45,7 @@ git fetch --unshallow
 
 **2. 部分克隆，先不下载文件内容**
 
-`--filter=blob:none` 让 Git 先只拉提交和目录结构，文件内容等检出时才按需下载。一次要传的数据变少，断线的机会也跟着变少：
+服务端支持[部分克隆](https://git-scm.com/docs/git-clone)时，`--filter=blob:none` 可以延后获取文件内容。注意 clone 默认还会检出工作树，当前版本要用的文件这时候就可能又取回来了。
 
 ```bash
 git clone --filter=blob:none https://gitee.com/dromara/RuoYi-Vue-Plus.git
@@ -65,9 +65,9 @@ git clone git@gitee.com:dromara/RuoYi-Vue-Plus.git
 
 ---
 
-## 二、稀疏检出（sparse-checkout）只下载部分模块
+## 二、仓库里有，工作目录里却没有
 
-浅克隆 + 稀疏检出可以只检出需要的子模块，速度快、占用小：
+[稀疏检出](https://git-scm.com/docs/git-sparse-checkout)控制工作目录里出现哪些路径。我把它和浅克隆、部分克隆一起用。下面的目录名要按你检出的分支调整。
 
 ```bash
 git clone --depth 1 --filter=blob:none --sparse https://gitee.com/dromara/RuoYi-Vue-Plus.git
@@ -77,13 +77,13 @@ git sparse-checkout set --cone ruoyi-admin ruoyi-framework
 
 `--sparse` 让克隆完只检出根目录的文件，`set` 再指定要哪些目录。旧写法 `git sparse-checkout init --cone` 已被官方文档标为弃用，现在一条 `set --cone` 就够了。
 
-进入稀疏模式后，命令行分支提示会变成 `(5.X|SPARSE)`。
+有些终端主题会显示 `SPARSE`。更可靠的是在仓库里执行 `git sparse-checkout list`，查看自己到底选了哪些目录。
 
 ### 常见问题：提示某模块找不到
 
 例如运行时提示 `ruoyi-common/extend/modules` 模块找不到。
 
-**原因**：稀疏检出只检出了 `set` 指定的目录，其它目录仍在远程但未检出到本地。
+先用 `git ls-tree -d HEAD -- 路径` 看当前提交里有没有这个目录。存在但没选中，才值得往稀疏列表里追加。提交里本来就没有的路径，换多少次检出规则也不会出现。
 
 **解决方法**：
 
@@ -112,35 +112,17 @@ fatal: unable to access 'https://github.com/.../xxx.git/':
 Failed to connect to 127.0.0.1 port 7890 after 2092 ms: Couldn't connect to server
 ```
 
-**原因**：之前用 `setx` 设置过[代理环境变量（永久变量）](/blog/dev-env/windows-proxy-mystery/)，Git 会读取它并尝试走 `127.0.0.1:7890`，但代理程序此刻没运行，端口无人监听 → 连接失败。
+这一次连不上的是 `127.0.0.1:7890`。我之前用 `setx` 配过[代理环境变量](/blog/dev-env/windows-proxy-mystery/)，代理程序关掉后，该端口没有服务在听。排查时要把 Git 配置和进程环境分开。
 
-```bash
-setx http_proxy http://127.0.0.1:7890
-setx https_proxy http://127.0.0.1:7890
+在 Windows CMD 里，我会先查 Git 配置的来源，再看当前窗口的变量。输出可能包含私人代理地址，分享日志前先遮掉。
+
+```bat
+git config --show-origin --get-regexp "http.*proxy"
+set http_proxy
+set https_proxy
 ```
 
-### 解决方法
-
-```bash
-# 取消 Git 代理（全局）
-git config --global --unset http.proxy
-git config --global --unset https.proxy
-
-# 清空系统环境变量代理（覆盖为空）
-setx http_proxy ""
-setx https_proxy ""
-
-# 验证当前 Git 是否还在用代理
-git config --global --get http.proxy
-git config --global --get https.proxy
-
-# 验证环境变量（Windows CMD）
-echo %http_proxy%
-echo %https_proxy%
-```
-
-> 也可到「系统设置 → 高级系统设置 → 环境变量」里手动删除 `http_proxy`、`https_proxy`，**删除后需重新打开命令行窗口**才生效。
-
+如果值来自仓库配置，就回这个仓库核对。如果来自用户环境变量，改 Git 的全局配置也清不掉它。确认哪一项已经不用，再在原位置删除，重开终端复查。
 ---
 
 ## 小结
@@ -152,4 +134,4 @@ echo %https_proxy%
 | 只要部分模块 | `git sparse-checkout set --cone 模块...` |
 | 追加模块 | `git sparse-checkout add 模块...` |
 | 恢复全部文件 | `git sparse-checkout disable` |
-| 取消 Git 代理 | `git config --global --unset http.proxy` |
+| 推送时连接本机失败 | 核对报错端口、配置来源和当前进程环境 |

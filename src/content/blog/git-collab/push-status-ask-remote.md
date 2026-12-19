@@ -1,33 +1,31 @@
 ---
-# import-articles-sha256: c0e761e1900e087b685c2b05c7404b592f9d7ac5253fb3ae69bd9d70817bbaae
+# import-articles-sha256: 5bd7fa7e0ec5b1a9872c538e25c00822d4b5a1862edf3d6c76f1753915d76770
 # Imported by scripts/import-articles.mjs from posts/git-collab/push-status-ask-remote.md
 # Source date: 2026-10-19
-title: "推送和 PR 状态只问远端：ls-remote、竞态和主干保护"
-description: "没设 upstream 不等于没推送，本地的 origin/* 也会过期。清点「推了没开 PR」的分支要按自己的提交筛、每次重新枚举；合并两个 PR 有竞态；「不推主干」拦不住自己开 PR 再自己合。附核对脚本和推送前清单。"
+title: "五个仓库都说没推送，远端怎么早就有了"
+description: "脚本把没有 upstream 的五条分支报成未推送，按最后提交人筛选又漏掉四条。重新枚举远端分支、比对提交和 PR，还要防着核完状态以后别人已经合并。"
 pubDate: 2026-10-19
 tags: ["Git","协作","Claude Code","Hooks"]
 series: git-collab
 seriesLabel: "Git 与协作"
 ---
 
-> 一句话总结：「推没推」「开没开 PR」「合没合」都是远端的事实，只能问远端。本地的 upstream 配置、`origin/*`、上一版清单的数据都只是记录；规则也一样，只写「不推主干」封住的是一条路，要写成「合主干归谁」，再把每条合并路径都拦下。
+> 一句话总结：先从远端取分支头，再看主干之外有哪些自己的提交。查不到就留作未知，改动已开 PR 前重新核对合并状态。
 
-## 0. 起因：状态报错一次，别人就要追一次
+## 0. 同一个功能，五个仓库都漏推了
 
-我在团队里的分工是写代码、推分支；开 PR 和合进主干归 leader。所以每天收工前，我要报一遍各个分支的状态：哪些推了，哪些还没开 PR，开了的能不能干净合进主干。几个仓库、十几条分支，靠记性报不准，这些状态由 Claude Code（下文叫「助手」）写脚本来核。
+收工前，助手的脚本把同一个功能在五个仓库里的分支全标成「无上游，未推送」。换 `git ls-remote` 查一遍，五条远端分支的提交号和本地逐个一致。推送时少带了 `-u`，日报就差点写反。
 
-脚本本身也会错。这一个多月里，状态报错过几次，每次的根因都一样：脚本问的是本地记录，不是远端。另外还有两次事故不是「报错状态」，而是「改错了远端」：一次是把两个已开的 PR 合成一个时撞上了别人的合并，一次是编码代理自己开 PR、自己合进了主干。
+我在团队里负责写代码、推分支，开 PR 和合主干归 leader。每天要核十几条分支，所以请 Claude Code（下文叫助手）写脚本查三件事。远端有没有这条分支？开过 PR 吗？和现在的主干还能干净合并吗？
 
-这篇按「推没推、开没开、合没合」的顺序讲，最后给一张推送前的清单。
+即使三项都刚查过，动手改已开的 PR 时也可能撞上别人的合并。后面那次事故就发生在两个操作之间。
 
 ## 1. 推没推：upstream 和 origin/* 都是本地记录
 
-**现象**：写汇报前跑核对脚本。脚本按 `git for-each-ref --format='%(upstream:short) %(upstream:track)'` 判断，同一个功能分布在 5 个仓库的分支，全被标成「无上游，未推送」。助手差一点就把它写进给我的汇报。换 `git ls-remote` 一查，远端同名分支的 head 和本地逐个一致：早就推了，只是推的时候没带 `-u`。
+第一次脚本看的是 `git for-each-ref --format='%(upstream:short) %(upstream:track)'`。拿到空值，能确定的只有本地这条分支没提供跟踪信息。接着拆开看每项数据从哪儿来。
 
-**根因**：
-
-- `%(upstream:*)` 和 `git status -sb` 里的 ahead / behind，读的都是本地配置 `branch.<名>.merge`。`git push origin <分支>` 不带 `-u` 时，这项配置不会写，远端却已经有了这条分支；
-- 设了 upstream 也不保险。ahead / behind 比的是本地的 `refs/remotes/origin/<分支>`，也就是上次 fetch 时的快照。别人推过，或者从另一个 worktree 推过，快照就过期了，显示「同步」也可能是错的；
+- 上游关系来自本地的 `branch.<名>.remote` 和 `branch.<名>.merge` 等配置。上面这次显式推送没有设置跟踪关系，远端已经收到分支。
+- 有 upstream 时，ahead / behind 通常比较本地提交和 `refs/remotes/origin/<分支>`。远端在上次同步后又前进，本地依然可能显示同步。
 - 两者都不联网，所以都回答不了「远端现在是什么」。
 
 反过来的情况也碰到过：新建的分支没有上游，直接敲 `git push`，git 报当前分支没有上游分支、拒绝推送（文档：`push.default=simple` 的默认行为）。第一次推送要写全 `git push -u origin <分支>`。
@@ -43,7 +41,7 @@ git for-each-ref --format='%(refname:short) %(objectname)' refs/heads |
 while read -r br sha; do
   rsha=$(printf '%s\n' "${heads}" | awk -v r="refs/heads/${br}" '$2 == r {print $1}')
   if [ -z "${rsha}" ]; then
-    echo "${br} 未推送（远端没有同名分支）"
+    echo "${br} 远端当前没有同名分支"
   elif [ "${rsha}" = "${sha}" ]; then
     echo "${br} 已推送，与远端一致"
   else
@@ -72,21 +70,27 @@ done
 ```bash
 TRUNK=origin/integration
 ME='me@example.com'
-git fetch -q origin
-git ls-remote --heads origin | while read -r sha ref; do
+git fetch -q origin || exit 1
+heads=$(git ls-remote --heads origin) || exit 1
+[ -n "$heads" ] || { echo "分支清单为空，待核"; exit 1; }
+while read -r sha ref; do
   br=${ref#refs/heads/}
-  mine=$(git log --format=%ae "${TRUNK}..${sha}" | grep -cxF "${ME}")
-  [ "${mine}" -gt 0 ] && echo "${br}：含 ${mine} 个我的未合入提交"
-done
+  authors=$(git log --format=%ae "${TRUNK}..${sha}") || {
+    echo "${br}：对象不齐，刷新后重查"
+    continue
+  }
+  mine=$(printf '%s\n' "$authors" | awk -v me="$ME" '$0==me {n++} END {print n+0}')
+  if [ "$mine" -gt 0 ]; then echo "${br}：含 ${mine} 个我的未合入提交"; fi
+done <<< "$heads"
 
-# PR 按分支名匹配，全部状态都要
+# 同名分支可能用过多次，先取出来源、目标和头提交供比对
 gh pr list --repo OWNER/REPO --state all --limit 400 \
-  --json headRefName,state --jq '.[] | "\(.headRefName) \(.state)"'
+  --json number,headRepositoryOwner,headRefName,headRefOid,baseRefName,state
 ```
 
 - 主干按团队实际的工作流取，不一定是默认分支（怎么认，见[出 diff 前先定主干和起点](/blog/git-collab/diff-range-trunk-merge-base/)）。全部提交都已进主干的分支，自然落选；
-- `gh pr list` 的 `--limit` 要盖住清单涉及的整段时间，否则旧 PR 被截掉，会误判成「没开 PR」；
-- 给开 PR 的人附上每条分支 `git merge-tree --write-tree --name-only <主干> <分支>` 的结果：退出码 0 就是能干净合，否则列出冲突文件；
+- 示例用 Bash 或 zsh，按一个提交邮箱筛。同人有多个邮箱得补齐。PR 要核来源仓库、分支、目标和提交，旧 PR 可能和新工作同名。`--limit 400` 只取一批，超出范围要继续分页。
+- 试合并时附上 `git merge-tree --write-tree --name-only <主干> <分支>` 的结果。退出码 0 表示当时能合，1 才是有冲突，其余错误单列。
 - 本地 worktree 再扫一遍：`git rev-list --left-right --count origin/<分支>...HEAD` 右边大于 0，就是「已提交未推送」，单独列出来，问过再推。
 
 ### 重新测量不等于重新枚举
@@ -120,7 +124,7 @@ git rev-list --count "$(git merge-base HEAD "${LOCAL_MAIN}")..${LOCAL_MAIN}"
 
 想把另一个 PR 重开时，平台拒绝了：rebase 改写了它的 head，原来的 head 已经不存在，这个编号就此作废。
 
-**根因**：force-push 和改描述是两个独立的动作，不是原子操作，中间任何时刻都可能有人点合并。PR 的 head 被改写以后，平台不允许重开已关闭的 PR（实测）。
+两次写入之间，远端分支头、PR 状态和描述都可能改变。这个编号在当时的状态下没能重开，不能假设改写分支以后一定能恢复原来的 PR。
 
 **修复**：补救分三步：PR 描述还原，加一段勘误说明；作废的编号关闭，留言指向新 PR；剩下的代码从主干新开一个 PR。
 
@@ -179,14 +183,10 @@ if any(re.search(p, cmd) for p in deny):
 | 推送卡住 | 先 `ssh -v` 看卡在哪个阶段，再查 SSH 配置里这条路有没有走代理 |
 | 推完 | `ls-remote --heads origin` 比对远端和本地 head，再写「已推送」 |
 
-表里引用的几条展开讲过：基线和 diff 范围见[出 diff 前先定主干和起点](/blog/git-collab/diff-range-trunk-merge-base/)，依赖和多仓见[多任务并行的 git 用法](/blog/git-collab/worktree-multi-task/)，SSH 和代理见 [Mac 开发机的日常排障](/blog/tooling/mac-dev-machine-ops/)。
+表里引用的几条展开讲过：基线和 diff 范围见[出 diff 前先定主干和起点](/blog/git-collab/diff-range-trunk-merge-base/)，依赖和多仓见[多任务并行的 git 用法](/blog/git-collab/worktree-multi-task/)，SSH 和代理见[Mac 开发机的日常排障](/blog/tooling/mac-dev-machine-ops/)。
 
 ## 收尾
 
-1. **状态只问远端** —— upstream 配置和 `origin/*` 都是本地记录，`ls-remote` 一次请求就能拿到全部分支的真实 head。
-2. **查不到写「未知」** —— 把「查不到」当成「没有」，就会把已推送报成未推送。
-3. **判据看自己的提交** —— 别人在你的分支上追加过提交，顶端作者就不是你了。
-4. **范围每次重新枚举** —— 状态现采、范围沿用上一版，新推的分支永远进不了清单。
-5. **规则写职责，守卫拦路径** —— 「不推 main」只封一条路，「合主干归 leader」才封得住全部。
+现在我会把「已推送」写得再具体一点，附上核对时间、本地提交号和远端分支头。远端没有同名分支，只能说明这一刻没有，已经合并删除的分支也会得到同样的结果。
 
-回头看，这几件事都是把一个本地的、过去的记录，当成了远端的、现在的事实。现在我写任何「已推送」「没开 PR」「已合并」之前，先问自己：这句话的依据是这一刻从远端拿到的，还是本地存着的？如果是后者，先去问远端。
+交给 leader 前，再从远端列一次全量分支，和上一版做差。这样，刚加进来的分支有去处，交接以后谁负责开 PR、谁负责合并也清楚。

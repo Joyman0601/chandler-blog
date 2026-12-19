@@ -1,6 +1,6 @@
 ---
-title: "把 usage 用量从内存搬进 PostgreSQL"
-description: "把每次 LLM 调用的 token/成本从一个内存 List 落到 PostgreSQL 的 usage_record 表，再加一个按租户、时间窗聚合的只读接口。沿用上一篇内存默认+开关切换的模式，110 个测试零回归。"
+title: "重启后还查得到上个月的模型用量吗"
+description: "把 UsageRecord 从内存移进 PostgreSQL，用相同样本检查两种实现的汇总结果。按租户算月用量时，再看一个容易漏掉的时间边界。"
 pubDate: 2026-06-20
 tags: ["Java", "Spring Boot", "RAG", "PostgreSQL", "成本治理"]
 series: "rag"
@@ -8,11 +8,11 @@ seriesLabel: "RAG 项目"
 seriesOrder: 2
 ---
 
-> 一句话总结：我这个 RAG 项目原本把每次 LLM 调用的 token / 成本记录塞在一个内存 List 里——重启就没，也没法查。这次把它落到 PostgreSQL 的 `usage_record` 表，再加了一个按租户、时间窗聚合的查询接口 `GET /api/usage/summary`，让「成本能算清、能回溯」从一句空话变成真能跑的接口。沿用上一篇 pgvector 改造的同一套「内存默认 + 开关切换」模式，**110 个测试零回归**。
+> 一句话总结：查一个租户上个月用了多少 token，得先让记录跨重启保留下来，再让 Java 和 SQL 对同一段时间、同一个模型算出一样的数。
 >
-> 建议先读 [《把内存里的向量库换成 pgvector》](/blog/rag-pgvector-migration/)，本篇的开关装配思路就是它的延续。
+> 上一篇[迁移向量库](/blog/rag-pgvector-migration/)留下了一个切换存储的配置。这次我沿用它。
 
-## 0. 起因
+## 0. 进程一停，这个月的记录就断了
 
 项目里其实早就有一套「成本记录」：每次调大模型，都会记一条 `UsageRecord`——谁调的（user/tenant）、调的哪个接口、哪个模型、花了多少 token（含缓存命中的 cachedTokens）、估算成本、延迟、成功还是失败。字段看着挺全。但存储是这样的：
 
@@ -66,7 +66,7 @@ db/init/
 
 ---
 
-## 设计点一：保留无参构造，零回归（复用上一篇那套）
+## 2. 让旧测试仍然能直接 new 一个 Service
 
 ### 我担心的事
 
@@ -122,13 +122,13 @@ public class JdbcUsageRecordRepository implements UsageRecordRepository { ... }
 
 > 这里我直接复用了 `vectorstore.backend` 这个开关——向量库和 usage 持久化反正是「同一个 PG 实例」，干脆同一个开关一起切，不用各管各的，配置也清爽。
 
-零回归的全部秘密就这一句：**新增 Repository 抽象，老入口靠无参构造保持原样，新能力靠 Spring 注入。**
+代价是两个存储后端绑在了同一个配置上。要是以后只想持久化用量、向量仍放内存，就得拆开这两个开关。
 
 ---
 
-## 设计点二：聚合查询——两种后端，同一份语义
+## 3. 相同的明细交给 SQL 和 Java，合计要一样
 
-### 这才是这次真正新增的能力
+### 先规定汇总结果里的一行代表什么
 
 光「存下来」不够，得能**按租户、时间段、模型汇总**，才算真能查账。我在 Repository 接口上加了：
 
@@ -162,7 +162,7 @@ ORDER BY model, interface_name
 - `SUM(...)`：每组内把 token、成本加起来。
 - `COALESCE(SUM(x), 0)`：某组要是全是 NULL，SUM 会返回 NULL，用 `COALESCE` 兜成 0，免得返回空值。
 - `WHERE` 里的 tenant / 时间条件是**按需拼接**的——传了 tenantId 才加 `tenant_id = ?`，全程参数化防注入。
-- 这个查询会命中 `(tenant_id, created_at)` 索引（建表时专门加的），按租户+时间段查很快。
+- 我给 `(tenant_id, created_at)` 建了联合索引。按租户查某段时间时可以用它，实际是否采用由执行计划确认。
 
 ### 内存实现：用 Java 的 Map 手动分组
 
@@ -190,7 +190,7 @@ for (UsageRecord r : records) {
 
 ---
 
-## 设计点三：只读查询接口，数据来源对调用方透明
+## 4. 给调用方一个只读的汇总接口
 
 汇总能力得能被外面用上，于是加了个只读 REST 接口：
 
@@ -215,7 +215,7 @@ public class UsageController {
 几个我做的取舍：
 
 - **只读、无副作用**：用 `@GetMapping`，参数走 query string。查账这种操作不该改任何状态。
-- **参数全可选**：不传 tenantId 就是全租户、不传时间就是全时段，随便组合。
+- **筛选参数全可选**。这个演示查询默认可以汇总所有租户。若要开放给租户使用，必须从已认证身份确定可查范围，再在范围内筛选。只读接口也要做授权。
 - **时间格式校验前置**：`from`/`to` 解析失败就直接返回 400 + 友好提示，而不是抛个 500 让调用方去猜哪儿错了。
 - **响应包含明细 + 合计**：`rows` 是按 (模型,接口) 的明细，外层再给一个总调用数 / 总 token / 总成本，前端不用自己再加一遍。
 - **数据来源透明**：Controller 只调 `usageRecordService.summarize(...)`，pgvector 模式下读的是 PG 表（持久、跨重启），内存模式下读的是进程内记录——接口行为一致，调用方完全无感。
@@ -226,11 +226,11 @@ public class UsageController {
 GET /api/usage/summary?tenantId=tenant-a&from=2026-06-01T00:00:00Z&to=2026-06-30T23:59:59Z
 ```
 
-返回 tenant-a 六月份按模型/接口分组的 token 与成本明细，再带上全月合计。到这一步，「能查账」才算落到了实处。
+这次查询包含两个端点。留意 `23:59:59Z` 后面那一小段，如果库里保留小数秒，`23:59:59.500Z` 就会漏掉。要按自然月反复出报表，我会把 Java 和 SQL 一起改成左闭右开区间，用下个月一日零点做上界，并补一条恰好落在边界的测试。这里只展示当时的闭区间实现。
 
 ---
 
-## 2. 怎么验证的
+## 5. 两种存储分别怎么验证
 
 **默认 memory 模式（不需要数据库）：**
 
@@ -248,15 +248,11 @@ PG_URL=jdbc:postgresql://localhost:5432/rag PG_USER=rag PG_PASSWORD=rag \
   mvn test -Dtest=JdbcUsageRecordRepositoryIT            # 自建测试表，验证写入 + 聚合查询
 ```
 
-## 3. 写在最后
+## 6. 用量汇总离账单还有多远
 
-这次的小闭环：
+原来我只能翻当前进程里的一串记录。现在选 PostgreSQL 后，能按租户找到一段时间内的调用，再看花在意图识别还是最后的回答上。默认内存模式依然会在重启时丢记录。
 
-1. **发现问题**：成本记录塞在内存 List 里，重启就丢、也没法按租户/时间汇总，所谓「能算清成本」其实名不副实。
-2. **想清楚怎么改**：复用「内存默认 + 开关切换」模式（保留无参构造保零回归）；聚合能力两套实现用对称测试保证语义一致；加一个只读汇总接口，数据来源对调用方透明。
-3. **验证**：memory 默认 110 测试零回归；pgvector 真路径有 env-gated 集成测试覆盖写入与聚合。
-
-到这儿，向量检索和成本记录两块都从「demo 级内存态」变成了能持久化、能查的东西。回头看，这两篇连起来其实是同一件事：把一个跑得起来的 demo，一点点改成自己用着踏实的样子。
+我特意保留了 `estimated_cost` 这个字段名。比如[缓存那次实验](/blog/rag-prompt-caching/)，折扣系数是脚本设的。把估算值持久化，解决了回头能查的问题。要解释它和供应商账单差在哪儿，还要对齐模型价格、时间范围和每次尝试的实际用量。
 
 ---
 *配套代码：开关 `vectorstore.backend`、存储抽象 `UsageRecordRepository`、JDBC 实现 `JdbcUsageRecordRepository`、汇总接口 `GET /api/usage/summary`、建表 `db/init/01_schema.sql`。*

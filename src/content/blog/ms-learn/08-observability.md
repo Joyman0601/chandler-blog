@@ -1,19 +1,19 @@
 ---
-title: "可观测性：微服务出了问题怎么定位"
-description: "服务多、链路长，出了问题怎么查？用 Actuator、Prometheus + Grafana、Zipkin 落地指标、日志、链路三支柱，重点讲 Feign 处 traceId 断裂、Zipkin 列表被 GET span 淹没等坑。"
+title: "Zipkin 里找不到那笔订单，trace 断在了哪一跳？"
+description: "先按 ID 找回被监控请求挤走的 POST，再检查 Feign 出站和库存服务入站。最终串起了两个后端进程，网关这一段仍未打通。"
 pubDate: 2026-02-11
 tags: ["微服务", "可观测性", "Prometheus", "Zipkin"]
 series: "ms-learn"
 seriesLabel: "从单体到微服务"
 ---
 
-> 系列最后一篇。前面建起了一套能跑的微服务，但服务多、链路长、还有异步消息——**一旦出问题，怎么定位？** 这一篇落地可观测性的三支柱：指标、日志、链路追踪。
+> 系列第 8 篇。我先以为订单服务没有上报，找到记录才发现，真正缺的是库存服务的那一段。两次「看不见」要用不同的方法查。
 
-## 单体好查，微服务难查
+## 丢的是整条请求，还是其中一个 span
 
-单体应用出问题，登上那台机器，翻一份日志，基本就能定位。
+第一眼看 Zipkin，我在列表里翻不到刚才那次下单。按 traceId 查，订单服务明明有记录。再往下看，调用库存服务的那一跳却接不上。
 
-微服务呢？一次下单请求横跨网关 → ms-order → ms-stock，还异步触发了 ms-user 的积分处理。请求慢了、报错了，问题可能在任何一个服务、任何一段网络。你得：
+如果你也有一条具体请求，可以直接翻到后半段的 A、B、C。前半段先交代这套环境怎样采集指标、留下日志并上报 trace。
 
 - 知道**每个服务**的健康状况和性能指标（哪个服务 CPU 高了、GC 频繁了）。
 - 把**一次请求**在各个服务里的足迹串起来，看它到底卡在哪一段。
@@ -127,9 +127,9 @@ http post /order/buy
 
 出问题时，一眼就能看出是卡在网络、下游服务、还是自身业务哪一段。这是日志做不到的——日志是离散的点，trace 把这些点连成了线。
 
-## 踩坑实录：这一段排查了非常久
+## 从一条 POST 往下追
 
-链路追踪的概念简单，但真正打通跨服务追踪，踩了一连串坑。这部分是这篇最有价值的内容。
+这次有两处改动让链路接上，还有一次我排除了一个依赖，回头发现根本没必要。
 
 ### 坑 A：被 Zipkin UI 列表误导，该用后端 API 查
 
@@ -145,7 +145,7 @@ http post /order/buy
 
 打通 ms-order 自己的 span 后，发现下单 trace **只有 ms-order 一个 span，缺 ms-stock**——链路在 Feign 调用处断了。
 
-**根因**：`micrometer-tracing-bridge-brave` 默认给 RestTemplate / WebClient 埋点，但 **OpenFeign 需要额外的 instrumentation 才会传播 traceId**。Feign 没埋点，traceId 就没塞进请求头，ms-stock 收不到，自然另起一条 trace。
+这套项目里，Feign 客户端缺少观测集成。按 [Spring Cloud OpenFeign 的装配条件](https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html)，除了 `feign-micrometer`，还要有可用的 `ObservationRegistry` 等条件。单看订单服务自己的日志，判断不了它有没有把上下文传出去。
 
 **修复**：ms-order 加 `io.github.openfeign:feign-micrometer`。
 
@@ -169,11 +169,11 @@ http post /order/buy
 
 最后一个坑没解决，作为已知遗留。Spring Cloud Gateway（WebFlux）的追踪埋点 + 传播，在这个版本组合下**没生效**（没有 Brave 初始化日志），而且 `zipkin-sender-okhttp3` 从镜像源拉到了 0 字节的坏包。
 
-**决策**：跳过网关，只修 Feign 段（ms-order → ms-stock），**直打 9002 即可看到完整的跨服务瀑布**。这一步的核心目标（跨服务 trace 串联）已经达成，网关段留作已知坑。
+我把验证范围收到了本地订单服务的 9002 端口。从这里发起下单，能在同一条 trace 下看到 ms-order 和 ms-stock。经网关进入时的完整链路，仍然没有跑通。
 
-> 这也是一条经验：学习时不必为每个坑死磕到底。核心目标（看懂跨服务瀑布）达成后，把边角的 WebFlux 追踪问题标记为「已知遗留」，继续前进，比卡在那里耗光精力更明智。
+> 这张瀑布图只能回答订单到库存的传播是否接上。网关初始化和依赖下载各留下了一条线索，究竟哪一条影响了结果，我还没有拆开验证。
 
-## 把四个坑串起来看
+## 一段跨服务追踪，要对照哪三件事
 
 坑 B、C 是**同一个目标的两道关卡**，坑 D 是排查时顺带查的第三个方向——目标都是让 ms-stock 的 span 出现在同一条 trace 里：
 
@@ -191,13 +191,8 @@ http post /order/buy
 | Logs | （一直在用） | 离散事件记录 |
 | Traces | Zipkin | 一次请求跨服务的瀑布图 |
 
-链路追踪的坑总结：
-- **A**：排查用后端 API，别靠 UI 列表肉眼翻（被 GET span 淹没）。
-- **B**：Feign 要加 `feign-micrometer` 才传播 traceId。
-- **C**：被调方要有 actuator 才生成 span。
-- **D**：两端传播格式要一致（Spring Boot 3 默认发 W3C）；`brave-propagation-aws` 不会改默认格式，不必排除。
-- **E**：WebFlux（网关）追踪是已知遗留坑，直打后端服务即可。
+下次我会先从订单日志复制一个 traceId，按 ID 查 Zipkin。如果能找到订单这一段，才去对照 Feign 出站、库存入站和两端的传播格式。这样不会因为列表刷得快，重新折腾一遍已经能用的上报配置。
 
-## 系列收尾
+## 八篇之后
 
-到这里，八篇走完了。全系列的地图、贯穿始终的那条暗线、项目的不足和后续计划，都放在[系列总览](/blog/ms-learn/00-overview/)里。
+我能跟着一笔订单看到它调用库存，也能从库存值判断失败后有没有补偿。还缺从网关进来的那一段。想从头看这笔订单是怎么拆成几个服务的，可以回到[系列总览](/blog/ms-learn/00-overview/)。
