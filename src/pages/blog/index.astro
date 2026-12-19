@@ -2,10 +2,9 @@
 import { getCollection } from "astro:content";
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import ArticleCard from "../../components/ArticleCard.astro";
+import { seriesPostsSorted, sortByDateDesc } from "../../utils/posts";
 
-const allPosts = (await getCollection("blog")).sort(
-  (a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf(),
-);
+const allPosts = sortByDateDesc(await getCollection("blog"));
 
 const standalonePosts = allPosts.filter((post) => !post.data.series);
 
@@ -24,16 +23,19 @@ const seriesGroups = Array.from(seriesMap.entries())
   .map(([key, value]) => ({
     key,
     label: value.label,
-    posts: value.posts,
+    posts: seriesPostsSorted(value.posts, key),
     latest: value.posts[0]!.data.pubDate.valueOf(),
   }))
   .sort((a, b) => b.latest - a.latest);
 ---
 
-<BaseLayout title="文章" description="Chandler 的技术文章与学习笔记">
+<BaseLayout title="文章" description="从模型 API 的接入、计费和重试，到 AI 协作、RAG 与 Java 微服务，按主题读 Chandler 的技术复盘。">
   <div class="index-page">
     <section>
-      <header class="page-heading"><h1 class="page-title">文章与学习笔记<span class="title-count">{allPosts.length}</span></h1><p class="page-description">在真实的问题里学习，把走过的路写下来。</p></header>
+      <header class="page-heading">
+        <h1 class="page-title">文章与学习笔记<span class="title-count">{allPosts.length}</span></h1>
+        <p class="page-description">按主题找文章，或从下面五篇开始读。</p>
+      </header>
 
       {(seriesGroups.length > 0 || standalonePosts.length > 0) && (
         <nav class="jump-nav" aria-label="按系列跳转">
@@ -44,16 +46,40 @@ const seriesGroups = Array.from(seriesMap.entries())
         </nav>
       )}
 
+      <section class="series-group" aria-labelledby="first-read">
+        <div class="series-header"><h2 id="first-read">第一次来，先读这几篇</h2></div>
+        <div class="reading-paths">
+          <div>
+            <h3>请求超时了，能再发一次吗？</h3>
+            <ol>
+              <li><a href="/blog/billing-regression/cdn-524-long-non-stream/">客户端等了 125.8 秒，源站却跑了 163 秒</a></li>
+              <li><a href="/blog/model-onboarding/resend-by-stage-not-error-text/">出图失败，先查请求发到了哪一步</a></li>
+              <li><a href="/blog/model-onboarding/submit-failure-rejected-vs-unknown/">上游明明限流了，系统为什么不敢重试</a></li>
+            </ol>
+          </div>
+          <div>
+            <h3>写代码和做演示的两段插曲</h3>
+            <ul>
+              <li><a href="/blog/ai-workflow/split-windows-by-reasoning-continuity/">六个 AI 窗口，五个把消息发错了地方</a></li>
+              <li><a href="/blog/rag-demo-rehearsal-bugs/">录屏前，一句「怎么请年假」连报三次错</a></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
       {standalonePosts.length > 0 && (
-        <div class="article-list" id="standalone">
-          {standalonePosts.map((post) => (
-            <ArticleCard
-              title={post.data.title}
-              href={`/blog/${post.id}/`}
-              date={post.data.pubDate}
-              summary={post.data.description}
-            />
-          ))}
+        <div class="series-group" id="standalone">
+          <div class="series-header"><h2>单篇</h2><span class="series-count">{standalonePosts.length} 篇</span></div>
+          <div class="article-list">
+            {standalonePosts.map((post) => (
+              <ArticleCard
+                title={post.data.title}
+                href={`/blog/${post.id}/`}
+                date={post.data.pubDate}
+                summary={post.data.description}
+              />
+            ))}
+          </div>
         </div>
       )}
 
@@ -70,7 +96,7 @@ const seriesGroups = Array.from(seriesMap.entries())
                 href={`/blog/${post.id}/`}
                 date={post.data.pubDate}
                 summary={post.data.description}
-                />
+              />
             ))}
           </div>
         </div>
@@ -78,3 +104,14 @@ const seriesGroups = Array.from(seriesMap.entries())
     </section>
   </div>
 </BaseLayout>
+
+<style>
+  .reading-paths { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-top: 1.5rem; }
+  .reading-paths h3 { margin: 0 0 .5rem; font-size: 1.0625rem; font-weight: 500; }
+  .reading-paths :is(ol, ul) { margin: 0; padding-left: 1.35rem; color: var(--muted); font-size: .9375rem; }
+  .reading-paths a { display: block; padding: .5rem 0; line-height: 1.7; }
+  .reading-paths a:is(:hover, :focus-visible) { color: var(--text); text-decoration: underline; text-underline-offset: .25em; }
+  @media (max-width: 800px) {
+    .reading-paths { grid-template-columns: 1fr; gap: 1.25rem; }
+  }
+</style>

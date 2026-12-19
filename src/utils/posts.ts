@@ -8,13 +8,16 @@ export function sortByDateDesc(posts: BlogPost[]): BlogPost[] {
   );
 }
 
-// 同系列文章的阅读顺序：先按 seriesOrder（没写的排后面），再按 id 升序
-// （多数系列的文件名带 00/01… 前缀，按 id 排正好是阅读顺序）
+// 归档、侧栏、上下篇共用顺序。有章节的系列从导读开始，独立复盘沿用归档的倒序。
 export function seriesPostsSorted(posts: BlogPost[], series: string): BlogPost[] {
+  const entries = posts.filter((post) => post.data.series === series);
+  const numbered = entries.some((post) => /\/00-/.test(post.id));
   const order = (p: BlogPost) => p.data.seriesOrder ?? Number.POSITIVE_INFINITY;
-  return posts
-    .filter((p) => p.data.series === series)
-    .sort((a, b) => order(a) - order(b) || a.id.localeCompare(b.id));
+  return entries.sort((a, b) =>
+    order(a) - order(b) ||
+    (numbered ? 0 : b.data.pubDate.valueOf() - a.data.pubDate.valueOf()) ||
+    a.id.localeCompare(b.id),
+  );
 }
 
 export interface ReadStats {
